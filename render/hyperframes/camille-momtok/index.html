@@ -1,0 +1,119 @@
+<!doctype html>
+<html
+  lang="en"
+  data-composition-variables='[
+    {"id":"hook_title","type":"string","label":"Frame-0 Serif Hook Title","default":"Marrying a man with 2 kids means a big family with half the pregnancies"},
+    {"id":"comment_author","type":"string","label":"Commenter Handle","default":"Replying to @momtok_viewer"},
+    {"id":"comment_body","type":"string","label":"Viewer Comment Question","default":"Wait how do you actually post every day with four kids and real life chaos?"},
+    {"id":"caption_1","type":"string","label":"Caption Line 1","default":"I finally dropped the need to look put together."},
+    {"id":"caption_2","type":"string","label":"Caption Line 2","default":"Laundry is still on the stairs and that is fine."},
+    {"id":"caption_3","type":"string","label":"Caption Line 3","default":"Real life wins every single time."}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "Newsreader";
+        src: url("assets/fonts/newsreader-latin.woff2") format("woff2");
+        font-weight: 400 700;
+        font-style: normal;
+        font-display: block;
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background: transparent;
+        font-family: "Inter", sans-serif;
+      }
+
+      #root {
+        position: relative;
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background: transparent;
+      }
+
+      /* Preview-only backdrop representing natural raw phone footage; hide or replace with <video> during render */
+      #footage-preview-backdrop {
+        position: absolute;
+        inset: 0;
+        background: #524a42;
+        z-index: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="camille-momtok"
+      data-start="0"
+      data-duration="12"
+      data-width="1080"
+      data-height="1920"
+    >
+      <div id="footage-preview-backdrop" data-layout-ignore></div>
+
+      <div
+        id="serif-hook-header"
+        class="clip"
+        data-composition-id="serif-hook-header"
+        data-composition-src="compositions/serif-hook-header.html"
+        data-start="0"
+        data-duration="12"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+        style="z-index: 10"
+      ></div>
+
+      <div
+        id="tiktok-comment-reply"
+        class="clip"
+        data-composition-id="tiktok-comment-reply"
+        data-composition-src="compositions/tiktok-comment-reply.html"
+        data-start="0"
+        data-duration="4.5"
+        data-track-index="2"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+        style="z-index: 15"
+      ></div>
+
+      <div
+        id="clean-momtok-captions"
+        class="clip"
+        data-composition-id="clean-momtok-captions"
+        data-composition-src="compositions/clean-momtok-captions.html"
+        data-start="0.4"
+        data-duration="11.4"
+        data-track-index="3"
+        data-track-kind="captions"
+        data-width="1080"
+        data-height="1920"
+        style="z-index: 20"
+      ></div>
+    </div>
+
+    <script>
+      const tl = gsap.timeline({ paused: true });
+      tl.to({}, { duration: 12 }, 0);
+      window.__timelines["camille-momtok"] = tl;
+      tl.seek(0);
+    </script>
+  </body>
+</html>

@@ -1,0 +1,124 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      background: transparent;
+      font-family: "Atkinson Hyperlegible Next", sans-serif;
+    }
+
+    .ms-stage {
+      position: absolute;
+      left: 120px;
+      top: 288px;
+      width: 760px;
+      height: 700px;
+      display: flex;
+      flex-direction: column;
+      gap: 32px;
+    }
+
+    .ms-badge {
+      align-self: flex-start;
+      padding: 10px 22px;
+      background: #ff5a36;
+      color: #06070a;
+      font-family: "Atkinson Hyperlegible Mono", monospace;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      border-radius: 6px;
+    }
+
+    .ms-myth-wrap {
+      position: relative;
+      padding: 28px 30px;
+      background: #11141b;
+      border: 1px solid rgba(255, 90, 54, 0.45);
+      border-radius: 14px;
+    }
+
+    #ms-myth-copy {
+      font-family: "Newsreader", serif;
+      font-style: italic;
+      font-weight: 600;
+      font-size: 62px;
+      line-height: 1.15;
+      color: #f4f6f9;
+    }
+
+    #ms-ember-strike {
+      position: absolute;
+      left: 24px;
+      right: 24px;
+      top: 50%;
+      height: 8px;
+      background: #ff5a36;
+      border-radius: 4px;
+      transform-origin: left center;
+    }
+
+    #ms-cobalt-reply {
+      padding: 28px 32px;
+      background: #11141b;
+      border: 2px solid #3b7bff;
+      border-radius: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .ms-reply-label {
+      font-family: "Atkinson Hyperlegible Mono", monospace;
+      font-size: 28px;
+      font-weight: 600;
+      color: #3b7bff;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+    }
+
+    .ms-reply-body {
+      font-size: 38px;
+      font-weight: 700;
+      line-height: 1.25;
+      color: #f4f6f9;
+    }
+  </style>
+
+  <div id="root" data-composition-id="myth-strike" data-width="1080" data-height="1920">
+    <div id="ms-clip" class="clip" data-start="0" data-duration="3.5">
+      <div class="ms-stage">
+        <div class="ms-badge">MYTH ✕</div>
+        <div class="ms-myth-wrap">
+          <div id="ms-myth-copy" data-var-text="myth_text">Yelling at your AI makes it listen.</div>
+          <div id="ms-ember-strike" data-layout-ignore></div>
+        </div>
+        <div id="ms-cobalt-reply">
+          <div class="ms-reply-label">RECEIPT · MEASURED RULE</div>
+          <div class="ms-reply-body">Clear positive direction outperforms negative retries every run.</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // Ember strike draws in 6 frames (0.2s at 30fps)
+    tl.fromTo(
+      "#ms-ember-strike",
+      { scaleX: 0, opacity: 1 },
+      { scaleX: 1, opacity: 1, duration: 0.2, ease: "power2.out" },
+      0.55
+    );
+    tl.to("#ms-myth-copy", { opacity: 0.45, duration: 0.2 }, 0.65);
+    // Cobalt receipt slides up in 16 frames (~0.53s)
+    tl.fromTo(
+      "#ms-cobalt-reply",
+      { y: 64, opacity: 0 },
+      { y: 0, opacity: 1, duration: 0.53, ease: "power3.out" },
+      0.8
+    );
+    window.__timelines["myth-strike"] = tl;
+  </script>
+</template>

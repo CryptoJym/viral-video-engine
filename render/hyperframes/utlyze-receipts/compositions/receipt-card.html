@@ -1,0 +1,104 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      background: transparent;
+      font-family: "Atkinson Hyperlegible Next", sans-serif;
+    }
+
+    .rc-stage {
+      position: absolute;
+      left: 120px;
+      top: 310px;
+      width: 760px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    #rc-card {
+      padding: 44px 40px;
+      background: #11141b;
+      border: 1px solid rgba(244, 246, 249, 0.16);
+      border-top: 6px solid #3b7bff;
+      border-radius: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 22px;
+    }
+
+    .rc-meta-row {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    #rc-dot {
+      width: 14px;
+      height: 14px;
+      border-radius: 999px;
+      background: #3b7bff;
+    }
+
+    #rc-label {
+      font-family: "Atkinson Hyperlegible Mono", monospace;
+      font-size: 28px;
+      font-weight: 600;
+      color: #a8b0bf;
+      letter-spacing: 0.05em;
+      text-transform: uppercase;
+    }
+
+    #rc-value {
+      font-family: "Atkinson Hyperlegible Mono", monospace;
+      font-size: 132px;
+      font-weight: 700;
+      line-height: 1.0;
+      color: #3b7bff;
+    }
+
+    #rc-source {
+      font-size: 34px;
+      font-weight: 600;
+      line-height: 1.3;
+      color: #f4f6f9;
+    }
+  </style>
+
+  <div id="root" data-composition-id="receipt-card" data-width="1080" data-height="1920">
+    <div id="rc-clip" class="clip" data-start="0" data-duration="3.5">
+      <div class="rc-stage">
+        <div id="rc-card">
+          <div class="rc-meta-row">
+            <div id="rc-dot" data-layout-ignore></div>
+            <div id="rc-label" data-var-text="receipt_label">MEASURED · LIVE SESSION</div>
+          </div>
+          <div id="rc-value" data-var-text="receipt_value">1.77x</div>
+          <div id="rc-source" data-var-text="receipt_source">
+            Measured reset efficiency on $200 vs $500 plan
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    // Numbers land immediately at their true final value with 2-frame overshoot (zero fake count-up)
+    tl.fromTo(
+      "#rc-card",
+      { y: 40, opacity: 0 },
+      { y: 0, opacity: 1, duration: 0.24, ease: "power2.out" },
+      0
+    );
+    tl.fromTo(
+      "#rc-value",
+      { scale: 0.92, opacity: 0.4 },
+      { scale: 1.06, opacity: 1, duration: 0.12, ease: "power2.out" },
+      0.14
+    );
+    tl.to("#rc-value", { scale: 1.0, duration: 0.14, ease: "power2.out" }, 0.26);
+    window.__timelines["receipt-card"] = tl;
+  </script>
+</template>

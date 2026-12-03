@@ -1,0 +1,15 @@
+# Portable Linux / WSL / macOS cron examples for Viral Video Engine.
+# Replace $HOME/Projects/viral-video-engine with your actual clone path.
+# Always test with `--dry-run` first, then run `--draft` until you approve 2 days of output.
+
+SHELL=/bin/bash
+PATH=/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin
+
+# Creator A (Utlyze Receipts): Daily at 12:00 PM local time (flagship 16:9 YouTube + 5 daily shorts as safe drafts)
+0 12 * * * /usr/bin/env python3 "$HOME/Projects/viral-video-engine/pipeline/run_daily.py" --brand utlyze-receipts --flagship-youtube --draft >> "$HOME/Projects/viral-video-engine/logs/utlyze-cron.log" 2>&1
+
+# Creator B (Camille MomTok): Daily at 08:00 AM local time (Dropbox -> 5 staggered MST slots as safe drafts)
+0 8 * * * /usr/bin/env python3 "$HOME/Projects/viral-video-engine/pipeline/run_daily.py" --brand camille-momtok --draft >> "$HOME/Projects/viral-video-engine/logs/camille-cron.log" 2>&1
+
+# Example Creator Starter: Daily at 10:00 AM local time
+0 10 * * * /usr/bin/env python3 "$HOME/Projects/viral-video-engine/pipeline/run_daily.py" --brand example-creator --draft >> "$HOME/Projects/viral-video-engine/logs/example-cron.log" 2>&1

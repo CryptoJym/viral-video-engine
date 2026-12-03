@@ -1,0 +1,213 @@
+<!doctype html>
+<html
+  lang="en"
+  data-composition-variables='[
+    {"id":"pillar_badge","type":"string","label":"Pillar Badge","default":"PROOF ●"},
+    {"id":"series_number","type":"string","label":"Series Number","default":"#014"},
+    {"id":"hook_headline","type":"string","label":"Hook Headline (<=7 words)","default":"Four times faster. Same real screen."},
+    {"id":"myth_text","type":"string","label":"Myth Claim","default":"Yelling at your AI makes it listen."},
+    {"id":"receipt_label","type":"string","label":"Receipt Label","default":"MEASURED · LIVE SESSION"},
+    {"id":"receipt_value","type":"string","label":"Receipt Number (String)","default":"1.77x"},
+    {"id":"receipt_source","type":"string","label":"Receipt Source","default":"Measured reset efficiency on $200 vs $500 plan"},
+    {"id":"save_title","type":"string","label":"SaveCard Title","default":"Daily 5-video checklist"},
+    {"id":"save_line_1","type":"string","label":"Save Step 1","default":"1. Cut raw 4K display + separate mic"},
+    {"id":"save_line_2","type":"string","label":"Save Step 2","default":"2. Mask notifications, sidebars, and tabs"},
+    {"id":"save_line_3","type":"string","label":"Save Step 3","default":"3. Ship 5 clips from one flagship build"},
+    {"id":"cover_thesis","type":"string","label":"Cover Thesis (3-5 words)","default":"Positive feedback beats yelling"},
+    {"id":"cover_save_line","type":"string","label":"Cover Save Line","default":"3 steps · save this"},
+    {"id":"handle","type":"string","label":"Brand Handle","default":"@utlyzelabs · utlyze.com"}
+  ]'
+>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=1080, height=1920" />
+    <script src="https://cdn.jsdelivr.net/npm/gsap@3.14.2/dist/gsap.min.js"></script>
+    <style>
+      @font-face {
+        font-family: "Atkinson Hyperlegible Next";
+        src: url("assets/fonts/atkinson-hyperlegible-next-latin.woff2") format("woff2");
+        font-weight: 400 800;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: "Atkinson Hyperlegible Mono";
+        src: url("assets/fonts/atkinson-hyperlegible-mono-latin.woff2") format("woff2");
+        font-weight: 400 700;
+        font-style: normal;
+        font-display: block;
+      }
+      @font-face {
+        font-family: "Newsreader";
+        src: url("assets/fonts/newsreader-italic-latin.woff2") format("woff2");
+        font-weight: 400 700;
+        font-style: italic;
+        font-display: block;
+      }
+      @font-face {
+        font-family: "Newsreader";
+        src: url("assets/fonts/newsreader-latin.woff2") format("woff2");
+        font-weight: 400 700;
+        font-style: normal;
+        font-display: block;
+      }
+
+      :root {
+        --obsidian: #06070a;
+        --ink: #f4f6f9;
+        --cobalt-signal: #3b7bff;
+        --ember: #ff5a36;
+        --ash: #11141b;
+        --fog-line: rgba(244, 246, 249, 0.16);
+        --muted: #a8b0bf;
+      }
+
+      * {
+        margin: 0;
+        padding: 0;
+        box-sizing: border-box;
+      }
+
+      html,
+      body {
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+        background: var(--obsidian);
+        color: var(--ink);
+        font-family: "Atkinson Hyperlegible Next", sans-serif;
+      }
+
+      #root {
+        position: relative;
+        width: 1080px;
+        height: 1920px;
+        overflow: hidden;
+      }
+
+      #ground-canvas {
+        position: absolute;
+        inset: 0;
+        background: var(--obsidian);
+        z-index: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div
+      id="root"
+      data-composition-id="utlyze-receipts"
+      data-start="0"
+      data-duration="18"
+      data-width="1080"
+      data-height="1920"
+    >
+      <div id="ground-canvas" data-layout-ignore></div>
+
+      <div
+        id="hook-frame"
+        class="clip"
+        data-composition-id="hook-frame"
+        data-composition-src="compositions/hook-frame.html"
+        data-start="0"
+        data-duration="3"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+        style="z-index: 10"
+      ></div>
+
+      <div
+        id="myth-strike"
+        class="clip"
+        data-composition-id="myth-strike"
+        data-composition-src="compositions/myth-strike.html"
+        data-start="3"
+        data-duration="3.5"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+        style="z-index: 10"
+      ></div>
+
+      <div
+        id="receipt-card"
+        class="clip"
+        data-composition-id="receipt-card"
+        data-composition-src="compositions/receipt-card.html"
+        data-start="6.5"
+        data-duration="3.5"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+        style="z-index: 10"
+      ></div>
+
+      <div
+        id="save-card"
+        class="clip"
+        data-composition-id="save-card"
+        data-composition-src="compositions/save-card.html"
+        data-start="10"
+        data-duration="3"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+        style="z-index: 10"
+      ></div>
+
+      <div
+        id="cover-frame"
+        class="clip"
+        data-composition-id="cover-frame"
+        data-composition-src="compositions/cover-frame.html"
+        data-start="13"
+        data-duration="2.5"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+        style="z-index: 10"
+      ></div>
+
+      <div
+        id="end-lockup"
+        class="clip"
+        data-composition-id="end-lockup"
+        data-composition-src="compositions/end-lockup.html"
+        data-start="15.5"
+        data-duration="2.5"
+        data-track-index="1"
+        data-track-kind="graphics"
+        data-width="1080"
+        data-height="1920"
+        style="z-index: 10"
+      ></div>
+
+      <div
+        id="kinetic-captions"
+        class="clip"
+        data-composition-id="kinetic-captions"
+        data-composition-src="compositions/kinetic-captions.html"
+        data-start="0"
+        data-duration="15.5"
+        data-track-index="2"
+        data-track-kind="captions"
+        data-width="1080"
+        data-height="1920"
+        style="z-index: 20"
+      ></div>
+    </div>
+
+    <script>
+      const rootTl = gsap.timeline({ paused: true });
+      rootTl.to({}, { duration: 18 }, 0);
+      window.__timelines["utlyze-receipts"] = rootTl;
+      rootTl.seek(0);
+    </script>
+  </body>
+</html>

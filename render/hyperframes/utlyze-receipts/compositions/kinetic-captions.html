@@ -1,0 +1,82 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      background: transparent;
+      font-family: "Atkinson Hyperlegible Next", sans-serif;
+    }
+
+    /* Strictly inside universal 9:16 safe zone x:120..880, y:288..1248 */
+    .kc-band {
+      position: absolute;
+      left: 120px;
+      top: 1050px;
+      width: 760px;
+      height: 170px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      text-align: center;
+    }
+
+    .kc-line {
+      position: absolute;
+      width: 760px;
+      font-size: 62px;
+      font-weight: 800;
+      line-height: 1.15;
+      color: #f4f6f9;
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 16px;
+    }
+
+    .kc-active {
+      color: #3b7bff;
+      border-bottom: 6px solid #3b7bff;
+      padding-bottom: 4px;
+    }
+  </style>
+
+  <div id="root" data-composition-id="kinetic-captions" data-width="1080" data-height="1920">
+    <div id="kc-g1" class="clip" data-start="0" data-duration="3">
+      <div class="kc-band" data-layout-allow-caption-zone>
+        <div id="kc-l1" class="kc-line">
+          <span>Every video</span>
+          <span class="kc-active">shows</span>
+          <span>receipts.</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="kc-g2" class="clip" data-start="3" data-duration="7">
+      <div class="kc-band" data-layout-allow-caption-zone>
+        <div id="kc-l2" class="kc-line">
+          <span class="kc-active">1.77x</span>
+          <span>efficiency</span>
+          <span>measured live.</span>
+        </div>
+      </div>
+    </div>
+
+    <div id="kc-g3" class="clip" data-start="10" data-duration="5.5">
+      <div class="kc-band" data-layout-allow-caption-zone>
+        <div id="kc-l3" class="kc-line">
+          <span>Save</span>
+          <span class="kc-active">this</span>
+          <span>checklist.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#kc-l1", { y: 12, opacity: 0.4 }, { y: 0, opacity: 1, duration: 0.16, ease: "power2.out" }, 0);
+    tl.fromTo("#kc-l2", { y: 12, opacity: 0.4 }, { y: 0, opacity: 1, duration: 0.16, ease: "power2.out" }, 3.0);
+    tl.fromTo("#kc-l3", { y: 12, opacity: 0.4 }, { y: 0, opacity: 1, duration: 0.16, ease: "power2.out" }, 10.0);
+    window.__timelines["kinetic-captions"] = tl;
+  </script>
+</template>

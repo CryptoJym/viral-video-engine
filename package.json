@@ -1,0 +1,36 @@
+{
+  "name": "viral-video-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Portable open-source daily viral video automation engine with HyperFrames (HTML+GSAP) and Remotion 4 (React/TypeScript) render templates.",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "hf:lint:utlyze": "hyperframes lint render/hyperframes/utlyze-receipts",
+    "hf:check:utlyze": "hyperframes check render/hyperframes/utlyze-receipts --json",
+    "hf:render:utlyze": "hyperframes render render/hyperframes/utlyze-receipts --quality looks -o renders/utlyze-receipts-preview.mp4",
+    "hf:lint:camille": "hyperframes lint render/hyperframes/camille-momtok",
+    "hf:check:camille": "hyperframes check render/hyperframes/camille-momtok --json",
+    "hf:render:camille": "hyperframes render render/hyperframes/camille-momtok --quality looks -o renders/camille-momtok-preview.mp4",
+    "hf:lint": "npm run hf:lint:utlyze && npm run hf:lint:camille",
+    "remotion:typecheck": "tsc -p render/remotion/tsconfig.json --noEmit",
+    "remotion:studio": "remotion studio render/remotion/src/index.ts",
+    "remotion:render:utlyze": "remotion render render/remotion/src/index.ts UtlyzeReceiptsShort renders/remotion-utlyze.mp4",
+    "remotion:render:camille": "remotion render render/remotion/src/index.ts CamilleMomtokShort renders/remotion-camille.mp4",
+    "remotion:render:yt-cover": "remotion still render/remotion/src/index.ts YoutubeFlagshipCover renders/youtube-flagship-cover.png",
+    "doctor": "python3 pipeline/run_daily.py --doctor"
+  },
+  "dependencies": {
+    "@remotion/cli": "^4.0.472",
+    "gsap": "^3.14.2",
+    "hyperframes": "^0.9.80",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "remotion": "^4.0.472"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "typescript": "^5.8.0"
+  }
+}

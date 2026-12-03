@@ -1,0 +1,213 @@
+{
+  "brand_id": "example-creator",
+  "display_name": "Example Creator",
+  "handle": "@example_creator",
+  "tagline": "Show your work clearly every day.",
+  "website": "https://example.com",
+  "repo_url": "https://github.com/your-org/viral-video-engine",
+  "timezone": "America/Denver",
+  "daily_target_count": 5,
+  "render_engine": "hyperframes",
+  "hyperframes_template": "render/hyperframes/utlyze-receipts",
+  "remotion_composition": "UtlyzeReceiptsShort",
+  "schedule": {
+    "daily_run_hour": 10,
+    "daily_run_minute": 0,
+    "publish_mode": "draft",
+    "slots_local_time": [
+      "10:30",
+      "12:30",
+      "15:00",
+      "17:30",
+      "20:00"
+    ]
+  },
+  "ingest": {
+    "local_dirs": [
+      "./inbox"
+    ],
+    "cap_recordings_dir": "",
+    "google_drive_remotes": [],
+    "dropbox_remote": "",
+    "extensions": [
+      ".mp4",
+      ".mov",
+      ".m4v",
+      ".mkv"
+    ],
+    "skip_patterns": [
+      ".recovery-*",
+      ".upload-locks",
+      "*.tmp",
+      "*.part"
+    ]
+  },
+  "theme": {
+    "name": "Clean Editorial",
+    "palette": {
+      "ground": "#0B0D12",
+      "surface": "#141822",
+      "ink": "#F5F7FA",
+      "accent": "#3B7BFF",
+      "alert": "#FF5A36",
+      "hairline": "rgba(245, 247, 250, 0.16)"
+    },
+    "typography": {
+      "captions_font": "Atkinson Hyperlegible Next",
+      "captions_weight": 800,
+      "headline_font": "Newsreader",
+      "headline_style": "italic",
+      "headline_weight": 600,
+      "mono_font": "Atkinson Hyperlegible Mono",
+      "mono_weight": 600
+    },
+    "banned_visuals": [
+      "generic_neon_gradients",
+      "fake_count_up_animations"
+    ]
+  },
+  "safe_zones": {
+    "canvas_9x16": {
+      "width": 1080,
+      "height": 1920
+    },
+    "universal_9x16": {
+      "x_min": 80,
+      "x_max": 888,
+      "y_min": 288,
+      "y_max": 1248
+    },
+    "instagram_grid_3x4": {
+      "y_min": 240,
+      "y_max": 1680
+    },
+    "instagram_feed_4x5": {
+      "y_min": 285,
+      "y_max": 1635
+    },
+    "instagram_cover_1x1": {
+      "x_min": 90,
+      "x_max": 990,
+      "y_min": 420,
+      "y_max": 1500
+    }
+  },
+  "audio": {
+    "target_lufs": -14.0,
+    "true_peak_db": -1.5,
+    "lra": 11.0,
+    "background_music": false,
+    "silence_trim": {
+      "enabled": true,
+      "gap_sec": 0.55,
+      "head_pad_sec": 0.12,
+      "tail_pad_sec": 0.2,
+      "bypass_formats": []
+    }
+  },
+  "privacy_redaction": {
+    "mandatory": false,
+    "blur_sigma": 24,
+    "mask_color": "#11141B",
+    "mask_opacity": 0.65,
+    "regions_normalized": [
+      {
+        "name": "macos_notifications",
+        "x": 0.78,
+        "y": 0.0,
+        "w": 0.22,
+        "h": 0.45
+      }
+    ],
+    "blocklist_terms": [
+      "INTERNAL ONLY",
+      "NDA Private",
+      "Password Alert"
+    ],
+    "block_email_addresses": true,
+    "block_secret_tokens": true
+  },
+  "broll": {
+    "mode": "sunra",
+    "fallback_order": [
+      "sunra",
+      "gemini-omni-1.2-flash",
+      "flow-cua"
+    ],
+    "primary_model": "seedance-2.5-flash",
+    "max_inserts_per_20s": 1,
+    "style_prompt": "Clean studio macro photography, minimal dark backdrop, slow push-in, zero on-screen text."
+  },
+  "formats": [
+    {
+      "id": "MYTH",
+      "name": "Myth-buster",
+      "badge": "MYTH ✕",
+      "accent": "#FF5A36",
+      "min_sec": 20,
+      "max_sec": 35,
+      "silence_trim_bypass": false
+    },
+    {
+      "id": "HOW",
+      "name": "60-second tactical",
+      "badge": "HOW ▸",
+      "accent": "#3B7BFF",
+      "min_sec": 45,
+      "max_sec": 60,
+      "silence_trim_bypass": false
+    },
+    {
+      "id": "PROOF",
+      "name": "Live proof demo",
+      "badge": "PROOF ●",
+      "accent": "#3B7BFF",
+      "min_sec": 30,
+      "max_sec": 45,
+      "silence_trim_bypass": false
+    },
+    {
+      "id": "FRAME",
+      "name": "Framework breakdown",
+      "badge": "FRAME ▦",
+      "accent": "#F5F7FA",
+      "min_sec": 45,
+      "max_sec": 75,
+      "silence_trim_bypass": false
+    },
+    {
+      "id": "LESSON",
+      "name": "Builder lesson",
+      "badge": "LESSON ↺",
+      "accent": "#FF5A36",
+      "min_sec": 30,
+      "max_sec": 50,
+      "silence_trim_bypass": false
+    }
+  ],
+  "publishing": {
+    "provider": "zernio",
+    "public_post_requires_approval": true,
+    "flagship_youtube_first": true,
+    "made_with_ai_disclosure": false,
+    "footer": "",
+    "accounts": {
+      "youtube": "${ZERNIO_ACCOUNT_YOUTUBE}",
+      "tiktok": "${ZERNIO_ACCOUNT_TIKTOK}",
+      "instagram": "${ZERNIO_ACCOUNT_INSTAGRAM}",
+      "twitter": "${ZERNIO_ACCOUNT_X}",
+      "bluesky": "${ZERNIO_ACCOUNT_BLUESKY}"
+    },
+    "hashtags": [
+      "#creator",
+      "#workflow",
+      "#automation"
+    ],
+    "funnel_cta": {
+      "youtube_handle": "@example_creator",
+      "domain": "example.com",
+      "repo_url": "https://github.com/your-org/viral-video-engine",
+      "ig_comment_keyword": "PIPELINE"
+    }
+  }
+}

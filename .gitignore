@@ -1,0 +1,50 @@
+# Environment & Secrets (NEVER commit real keys)
+.env
+.env.local
+.env.*.local
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Render toolchains
+node_modules/
+.pnpm-store/
+.hyperframes/
+out/
+renders/
+*.tsbuildinfo
+
+# Runtime pipeline state, staging, caches & media
+inbox/
+staging/
+state/
+runs/
+receipts/
+tmp/
+*.mp4
+*.mov
+*.m4v
+*.mkv
+*.ogg
+*.wav
+*.mp3
+*.m4a
+*.cap/
+!docs/**/*.mp4
+
+# macOS / OS noise
+.DS_Store
+.AppleDouble
+.LSOverride
+*.swp
+*.swo
+logs/
+*.log

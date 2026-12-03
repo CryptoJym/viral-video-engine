@@ -1,0 +1,75 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      background: transparent;
+      font-family: "Atkinson Hyperlegible Next", sans-serif;
+    }
+
+    .el-stage {
+      position: absolute;
+      left: 120px;
+      top: 660px;
+      width: 760px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 24px;
+    }
+
+    .el-wordmark {
+      display: inline-flex;
+      align-items: baseline;
+      gap: 4px;
+      font-family: "Newsreader", serif;
+      font-weight: 500;
+      font-size: 124px;
+      letter-spacing: -0.02em;
+      color: #f4f6f9;
+    }
+
+    #el-morse-dot {
+      display: inline-block;
+      width: 24px;
+      height: 24px;
+      border-radius: 999px;
+      background: #3b7bff;
+      margin-left: 6px;
+    }
+
+    #el-handle {
+      font-family: "Atkinson Hyperlegible Mono", monospace;
+      font-size: 28px;
+      font-weight: 600;
+      color: #a8b0bf;
+    }
+  </style>
+
+  <div id="root" data-composition-id="end-lockup" data-width="1080" data-height="1920">
+    <div id="el-clip" class="clip" data-start="0" data-duration="2.5">
+      <div id="el-wrap" class="el-stage">
+        <div class="el-wordmark">
+          <span>Utlyze</span><span id="el-morse-dot" data-layout-ignore></span>
+        </div>
+        <div id="el-handle" data-var-text="handle">@utlyzelabs · utlyze.com</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo("#el-wrap", { opacity: 0, y: 18 }, { opacity: 1, y: 0, duration: 0.22, ease: "power2.out" }, 0);
+    // Utlyze dot blinks "AI" in Morse (.- ..) using deterministic stepped timing, then holds still for loop replay
+    tl.to("#el-morse-dot", { opacity: 0.2, duration: 0.08, ease: "steps(1)" }, 0.35);
+    tl.to("#el-morse-dot", { opacity: 1.0, duration: 0.12, ease: "steps(1)" }, 0.43); // dot (.)
+    tl.to("#el-morse-dot", { opacity: 0.2, duration: 0.08, ease: "steps(1)" }, 0.55);
+    tl.to("#el-morse-dot", { opacity: 1.0, duration: 0.30, ease: "steps(1)" }, 0.63); // dash (-)
+    tl.to("#el-morse-dot", { opacity: 0.2, duration: 0.20, ease: "steps(1)" }, 0.93); // letter gap
+    tl.to("#el-morse-dot", { opacity: 1.0, duration: 0.12, ease: "steps(1)" }, 1.13); // dot (.)
+    tl.to("#el-morse-dot", { opacity: 0.2, duration: 0.08, ease: "steps(1)" }, 1.25);
+    tl.to("#el-morse-dot", { opacity: 1.0, duration: 0.12, ease: "steps(1)" }, 1.33); // dot (.)
+    // Hold steady for final ~0.9s loop-friendly last frame
+    window.__timelines["end-lockup"] = tl;
+  </script>
+</template>

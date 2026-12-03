@@ -1,0 +1,519 @@
+#!/usr/bin/env python3
+"""Viral Video Engine — Daily Portable CLI Entrypoint.
+
+Examples:
+  python3 pipeline/run_daily.py --doctor
+  python3 pipeline/run_daily.py --brand utlyze-receipts --dry-run
+  python3 pipeline/run_daily.py --brand camille-momtok --dry-run
+  python3 pipeline/run_daily.py --brand utlyze-receipts --flagship-youtube --draft
+  python3 pipeline/run_daily.py --undo <run-id>
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from pipeline.adapters.cloud_sync import ProcessedLedger, mine_apify_comments, sync_cloud_sources  # noqa: E402
+from pipeline.adapters.local_cap import concat_cap_segments, ffprobe_media, scan_local_and_cap  # noqa: E402
+from pipeline.atomize import atomize_into_daily_five, build_scheduled_iso_times  # noqa: E402
+from pipeline.broll.router import check_broll_providers, route_broll  # noqa: E402
+from pipeline.config import (  # noqa: E402
+    get_runs_dir,
+    list_brands,
+    load_brand_config,
+    load_dotenv,
+    resolve_path,
+    scrub_secrets,
+    write_json_atomic,
+)
+from pipeline.publish.bluesky_atproto import BlueskyAtprotoPublisher  # noqa: E402
+from pipeline.publish.zernio_client import ZernioClient, build_multiplatform_payload  # noqa: E402
+from pipeline.redact import apply_video_redaction, audit_privacy  # noqa: E402
+from pipeline.transcribe_and_cut import (  # noqa: E402
+    apply_edl_and_loudnorm,
+    detect_available_transcribe_backends,
+    detect_and_filter_mistakes,
+    transcribe_media,
+)
+from pipeline.youtube_longform import build_flagship_package  # noqa: E402
+
+
+def _cmd_version(cmd: list[str], *, cwd: Path | None = None) -> str | None:
+    try:
+        proc = subprocess.run(cmd, cwd=str(cwd) if cwd else None, capture_output=True, text=True, timeout=10, check=False)
+        out = [line.strip() for line in (proc.stdout or proc.stderr).splitlines() if line.strip()]
+        return out[0] if proc.returncode == 0 and out else None
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+
+
+def _remotion_version() -> str | None:
+    pkg_json = REPO_ROOT / "node_modules" / "remotion" / "package.json"
+    if pkg_json.is_file():
+        try:
+            return str(json.loads(pkg_json.read_text(encoding="utf-8")).get("version") or "")
+        except (OSError, json.JSONDecodeError):
+            return None
+    return None
+
+
+def run_doctor(brand_id: str | None = None) -> int:
+    """Inspect local binaries, render toolchains, brands, and optional provider keys."""
+    load_dotenv()
+    hf_local = REPO_ROOT / "node_modules" / ".bin" / "hyperframes"
+    remotion_local = REPO_ROOT / "node_modules" / ".bin" / "remotion"
+    tsc_local = REPO_ROOT / "node_modules" / ".bin" / "tsc"
+
+    core_checks = {
+        "python3": sys.version.split()[0],
+        "ffmpeg": _cmd_version(["ffmpeg", "-version"]),
+        "ffprobe": _cmd_version(["ffprobe", "-version"]),
+        "node": _cmd_version(["node", "--version"]),
+        "npm": _cmd_version(["npm", "--version"]),
+        "hyperframes_local": _cmd_version([str(hf_local), "--version"]) if hf_local.exists() else None,
+        "remotion_local": _remotion_version() if remotion_local.exists() else None,
+        "tsc_local": _cmd_version([str(tsc_local), "--version"]) if tsc_local.exists() else None,
+        "rclone": _cmd_version(["rclone", "--version"]),
+    }
+
+    brands = list_brands()
+    brand_checks: dict[str, Any] = {}
+    targets = [brand_id] if brand_id else brands
+    for b in targets:
+        try:
+            cfg = load_brand_config(b)
+            hf_tpl = resolve_path(cfg.get("hyperframes_template") or "")
+            brand_checks[b] = {
+                "ok": True,
+                "display_name": cfg.get("display_name"),
+                "daily_target_count": cfg.get("daily_target_count"),
+                "broll_mode": (cfg.get("broll") or {}).get("mode"),
+                "privacy_mandatory": bool((cfg.get("privacy_redaction") or {}).get("mandatory")),
+                "hyperframes_template_exists": (hf_tpl / "index.html").is_file(),
+            }
+        except Exception as exc:
+            brand_checks[b] = {"ok": False, "error": str(exc)}
+
+    zernio = ZernioClient()
+    bsky = BlueskyAtprotoPublisher()
+    providers = {
+        "zernio_api_key_set": zernio.is_configured(),
+        "bluesky_atproto_configured": bsky.is_configured(),
+        "apify_token_set": bool(os.environ.get("APIFY_TOKEN", "").strip()),
+        "transcribe": detect_available_transcribe_backends(),
+        "broll": check_broll_providers(),
+    }
+
+    core_ok = bool(core_checks["python3"] and core_checks["ffmpeg"] and core_checks["ffprobe"] and core_checks["node"])
+    all_brands_ok = bool(brand_checks) and all(v.get("ok") for v in brand_checks.values())
+
+    report = {
+        "ok": core_ok and all_brands_ok,
+        "checked_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "repo_root": str(REPO_ROOT),
+        "core_toolchain": core_checks,
+        "brands": brand_checks,
+        "providers": providers,
+        "notes": [
+            "Core local engine checks PASS when Python, FFmpeg/FFprobe, Node, and brand configs are present.",
+            "Optional API keys (ZERNIO_API_KEY, GEMINI_API_KEY, APIFY_TOKEN, BLUESKY_APP_PASSWORD) are only needed for live publishing/mining.",
+        ],
+    }
+    print(json.dumps(report, indent=2))
+    return 0 if report["ok"] else 1
+
+
+def run_undo(run_id: str) -> int:
+    """One-step rollback for a recorded run: delete published/draft posts & clear ledger entries."""
+    load_dotenv()
+    receipt_path = get_runs_dir() / run_id / "receipt.json"
+    if not receipt_path.is_file():
+        print(json.dumps({"ok": False, "error": f"Run receipt not found: {receipt_path}"}, indent=2))
+        return 1
+
+    receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
+    zernio = ZernioClient()
+    bsky = BlueskyAtprotoPublisher()
+    ledger = ProcessedLedger()
+
+    zernio_deleted: list[dict[str, Any]] = []
+    for post_id in receipt.get("published_zernio_post_ids") or []:
+        if zernio.is_configured():
+            zernio_deleted.append(zernio.delete_post(str(post_id)))
+        else:
+            zernio_deleted.append({"ok": False, "post_id": post_id, "error": "ZERNIO_API_KEY not set"})
+
+    bsky_deleted: list[dict[str, Any]] = []
+    for uri in receipt.get("published_bluesky_uris") or []:
+        if bsky.is_configured():
+            bsky_deleted.append(bsky.delete_record(str(uri)))
+        else:
+            bsky_deleted.append({"ok": False, "uri": uri, "error": "Bluesky credentials not set"})
+
+    ledger_removed = ledger.remove_run(run_id)
+    undo_receipt = {
+        "ok": True,
+        "run_id": run_id,
+        "undone_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "zernio_deleted": zernio_deleted,
+        "bluesky_deleted": bsky_deleted,
+        "ledger_entries_removed": ledger_removed,
+    }
+    write_json_atomic(receipt_path.parent / "undo_receipt.json", undo_receipt)
+    print(json.dumps(undo_receipt, indent=2))
+    return 0
+
+
+def run_pipeline(args: argparse.Namespace) -> int:
+    """Execute the daily viral video pipeline for one brand."""
+    load_dotenv()
+    brand_cfg = load_brand_config(args.brand)
+    brand_id = str(brand_cfg["brand_id"])
+
+    mode = "dry-run" if args.dry_run else ("schedule" if args.schedule else "draft")
+    ts_slug = dt.datetime.now(dt.timezone.utc).strftime("%Y%m%d-%H%M%S")
+    run_id = f"{brand_id}-{ts_slug}"
+    run_dir = get_runs_dir() / run_id
+    run_dir.mkdir(parents=True, exist_ok=True)
+    staging_dir = run_dir / "staging"
+
+    ledger = ProcessedLedger()
+
+    # 1. Cloud & Local/Cap Ingest (includes cloud-synced staging subfolders)
+    cloud_report = sync_cloud_sources(brand_cfg, staging_dir, dry_run=args.dry_run)
+    local_scan = scan_local_and_cap(
+        brand_cfg,
+        extra_dirs=[staging_dir / "gdrive", staging_dir / "dropbox"],
+        probe=not args.dry_run,
+    )
+
+    selected_asset: dict[str, Any] | None = None
+    if args.input:
+        in_path = resolve_path(args.input)
+        selected_asset = {
+            "source_kind": "explicit_input",
+            "name": in_path.stem,
+            "root_path": str(in_path.parent),
+            "primary_video": str(in_path),
+            "sha256": f"explicit:{in_path.name}",
+            "click_cues": [],
+        }
+    else:
+        for asset in local_scan.get("assets") or []:
+            sha = str(asset.get("sha256") or "")
+            if args.dry_run or not sha or not ledger.has_sha(sha, brand_id=brand_id):
+                selected_asset = asset
+                break
+
+    # 2. Transcription + Mistake Filter
+    if selected_asset and not args.dry_run:
+        media_for_tx = Path(str(selected_asset.get("mic_audio") or selected_asset["primary_video"]))
+        transcript = transcribe_media(media_for_tx, brand_cfg, dry_run=False)
+    else:
+        transcript = transcribe_media(Path("dry-run-placeholder.mp4"), brand_cfg, dry_run=True)
+
+    cleaned_words, removed_mistakes = detect_and_filter_mistakes(transcript.get("words") or [], brand_cfg)
+    transcript["words"] = cleaned_words
+    transcript["removed_mistakes_count"] = len(removed_mistakes)
+
+    # 3. Privacy Redaction & Leak Audit
+    privacy = audit_privacy(
+        brand_cfg,
+        transcript_text=str(transcript.get("full_text") or ""),
+        width=int((selected_asset or {}).get("width") or 3840),
+        height=int((selected_asset or {}).get("height") or 2160),
+        run_ocr=False,
+    )
+    if privacy.blocked:
+        receipt = {
+            "ok": False,
+            "blocked_by": "privacy_leak_audit",
+            "run_id": run_id,
+            "brand_id": brand_id,
+            "mode": mode,
+            "privacy": privacy.to_dict(),
+        }
+        write_json_atomic(run_dir / "receipt.json", receipt)
+        print(json.dumps(receipt, indent=2))
+        return 2
+
+    # 4. Optional Flagship 16:9 YouTube Hub Build
+    flagship_manifest: dict[str, Any] | None = None
+    flagship_url: str | None = None
+    want_flagship = bool(args.flagship_youtube or (brand_cfg.get("publishing") or {}).get("flagship_youtube_first"))
+    if want_flagship:
+        flagship_manifest = build_flagship_package(
+            brand_cfg,
+            transcript,
+            run_dir / "flagship-youtube",
+            source_asset=selected_asset,
+            dry_run=args.dry_run,
+        )
+        flagship_url = flagship_manifest.get("canonical_youtube_url")
+
+    # 5. Comment-Miner (Apify) + 1-to-5 Daily Short-Form Atomization
+    mined_comments = mine_apify_comments(brand_cfg, dry_run=args.dry_run)
+    click_cues = list((selected_asset or {}).get("click_cues") or [])
+    daily_clips = atomize_into_daily_five(
+        transcript,
+        brand_cfg,
+        click_cues=click_cues,
+        mined_comments=mined_comments,
+        flagship_youtube_url=flagship_url,
+    )
+
+    # 6. B-Roll Plan per clip (enforces `none` for Camille!)
+    broll_plans = []
+    for clip in daily_clips:
+        res = route_broll(
+            brand_cfg,
+            concept_prompt=clip["hook"]["onscreen_headline"],
+            duration_sec=3,
+            aspect_ratio="9:16",
+            output_dir=run_dir / "broll",
+            dry_run=args.dry_run,
+        )
+        broll_plans.append({"slot_index": clip["slot_index"], "broll": res.to_dict()})
+
+    # 7. Mandatory Privacy Redaction + Real Media Cut & Loudnorm (skipped in --dry-run)
+    rendered_clips: list[dict[str, Any]] = []
+    redaction_exec: dict[str, Any] = {
+        "applied": False,
+        "status": "planned_dry_run" if (args.dry_run and privacy.regions_applied) else "not_required",
+    }
+    if not args.dry_run and selected_asset and selected_asset.get("primary_video"):
+        src_video = Path(str(selected_asset["primary_video"]))
+        src_mic = Path(str(selected_asset["mic_audio"])) if selected_asset.get("mic_audio") else None
+        if selected_asset.get("source_kind") == "cap_bundle" and len(selected_asset.get("segments") or []) > 1:
+            # Stitch multi-segment Cap bundle before redaction & slicing clips
+            from pipeline.adapters.local_cap import CapSegment, IngestAsset
+
+            segs = [CapSegment(**{k: v for k, v in s.items() if k != "click_cues"}) for s in selected_asset["segments"]]
+            asset_obj = IngestAsset(
+                source_kind="cap_bundle",
+                name=selected_asset["name"],
+                root_path=selected_asset["root_path"],
+                primary_video=selected_asset["primary_video"],
+                camera_video=selected_asset.get("camera_video"),
+                mic_audio=selected_asset.get("mic_audio"),
+                segments=segs,
+            )
+            stitched = concat_cap_segments(asset_obj, run_dir / "cap-stitched")
+            if stitched.get("display"):
+                src_video = Path(stitched["display"])
+            if stitched.get("mic"):
+                src_mic = Path(stitched["mic"])
+
+        # Mandatory privacy shield BEFORE slicing any short-form clip
+        if privacy.regions_applied:
+            probed = ffprobe_media(src_video)
+            src_w = int(probed.get("width") or selected_asset.get("width") or 3840)
+            src_h = int(probed.get("height") or selected_asset.get("height") or 2160)
+            redacted_master = run_dir / "redacted-master.mp4"
+            redaction_exec = apply_video_redaction(
+                src_video,
+                redacted_master,
+                brand_cfg,
+                width=src_w,
+                height=src_h,
+            )
+            src_video = redacted_master
+
+        for clip in daily_clips:
+            out_mp4 = run_dir / "clips" / f"slot-{clip['slot_index']:02d}-{clip['format_id'].lower()}.mp4"
+            cut_res = apply_edl_and_loudnorm(
+                src_video,
+                out_mp4,
+                clip["silence_edl"],
+                brand_cfg,
+                external_audio=src_mic,
+            )
+            rendered_clips.append({"slot_index": clip["slot_index"], "redacted_source": bool(redaction_exec.get("applied")), **cut_res})
+
+    # 8. Publishing Payloads (Zernio + optional direct Bluesky ATProto)
+    pub_cfg = brand_cfg.get("publishing") or {}
+    raw_accounts = pub_cfg.get("accounts") or {}
+    active_targets = {k: str(v).strip() for k, v in raw_accounts.items() if str(v or "").strip()}
+    schedule_iso = build_scheduled_iso_times((brand_cfg.get("schedule") or {}).get("slots_local_time") or [])
+    timezone_name = str(brand_cfg.get("timezone") or os.environ.get("ZERNIO_TIMEZONE") or "America/Denver")
+
+    zernio = ZernioClient()
+    bsky = BlueskyAtprotoPublisher()
+    publish_plans: list[dict[str, Any]] = []
+    published_zernio_ids: list[str] = []
+    published_bsky_uris: list[str] = []
+
+    for idx, clip in enumerate(daily_clips):
+        sched_at = schedule_iso[idx] if idx < len(schedule_iso) else None
+        video_ref = (
+            rendered_clips[idx]["output"]
+            if idx < len(rendered_clips)
+            else f"https://example.invalid/dry-run/slot-{clip['slot_index']:02d}.mp4"
+        )
+        preview_targets = active_targets or {"tiktok": "DRY_RUN_TIKTOK_ACCOUNT", "instagram": "DRY_RUN_IG_ACCOUNT"}
+        payload, warnings = build_multiplatform_payload(
+            brand_cfg=brand_cfg,
+            content=clip["caption_draft"],
+            video_url=video_ref,
+            targets=preview_targets,
+            title=clip["hook"]["onscreen_headline"],
+            tags=[h.lstrip("#") for h in clip.get("hashtags") or []],
+            first_comment=(
+                f"Full video & free repo: {brand_cfg.get('website', '')}"
+                if brand_id != "camille-momtok"
+                else None
+            ),
+            flagship_youtube_url=flagship_url,
+            video_duration_sec=clip["duration_sec"],
+        )
+
+        bsky_plan = None
+        if "bluesky" in raw_accounts:
+            bsky_plan = bsky.build_thread_plan(
+                post_1_text=f"{clip['hook']['onscreen_headline']}\n\nFull build & templates below + at {brand_cfg.get('website', '')} {' '.join(clip['hashtags'][:2])}",
+                reply_1_text=f"Full YouTube walkthrough:\n{flagship_url or brand_cfg.get('website', '')}\n\nRepo: {brand_cfg.get('repo_url', '')}",
+                alt_text=clip["transcript_excerpt"][:200],
+                width=1080,
+                height=1920,
+                flagship_youtube_url=flagship_url,
+                flagship_title=clip["hook"]["onscreen_headline"],
+            )
+
+        action_result: dict[str, Any] = {
+            "slot_index": clip["slot_index"],
+            "scheduled_for": sched_at,
+            "mode": mode,
+            "warnings": warnings,
+            "zernio_payload_preview": scrub_secrets(payload),
+            "bluesky_atproto_plan": bsky_plan,
+        }
+
+        if not args.dry_run and zernio.is_configured() and active_targets and idx < len(rendered_clips):
+            uploaded = zernio.upload_media(Path(rendered_clips[idx]["output"]))
+            live_payload, live_warnings = build_multiplatform_payload(
+                brand_cfg=brand_cfg,
+                content=clip["caption_draft"],
+                video_url=uploaded["url"],
+                targets=active_targets,
+                title=clip["hook"]["onscreen_headline"],
+                tags=[h.lstrip("#") for h in clip.get("hashtags") or []],
+                flagship_youtube_url=flagship_url,
+                video_duration_sec=clip["duration_sec"],
+            )
+            res = zernio.create_post(
+                live_payload,
+                mode=mode,
+                scheduled_for=sched_at if mode == "schedule" else None,
+                timezone=timezone_name,
+            )
+            action_result["zernio_result"] = res
+            action_result["warnings"] = live_warnings
+            if res.get("post_id"):
+                published_zernio_ids.append(str(res["post_id"]))
+
+        publish_plans.append(action_result)
+
+    if not args.dry_run and selected_asset and selected_asset.get("sha256"):
+        ledger.record(
+            str(selected_asset["sha256"]),
+            brand_id=brand_id,
+            source_uri=str(selected_asset.get("primary_video") or ""),
+            run_id=run_id,
+        )
+
+    receipt = {
+        "ok": True,
+        "run_id": run_id,
+        "brand_id": brand_id,
+        "display_name": brand_cfg.get("display_name"),
+        "mode": mode,
+        "created_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+        "run_dir": str(run_dir),
+        "ingest": {
+            "cloud": cloud_report,
+            "local_and_cap_found": local_scan.get("count", 0),
+            "local_and_cap_skipped": local_scan.get("skipped") or [],
+            "selected_asset": scrub_secrets(selected_asset),
+        },
+        "transcript": {
+            "backend": transcript.get("backend"),
+            "duration_sec": transcript.get("duration_sec"),
+            "word_count": len(transcript.get("words") or []),
+            "removed_mistakes_count": len(removed_mistakes),
+        },
+        "privacy": {**privacy.to_dict(), "redaction_execution": redaction_exec},
+        "flagship_youtube": flagship_manifest,
+        "daily_clips_count": len(daily_clips),
+        "daily_clips": daily_clips,
+        "broll_plans": broll_plans,
+        "rendered_clips": rendered_clips,
+        "publish_plans": publish_plans,
+        "published_zernio_post_ids": published_zernio_ids,
+        "published_bluesky_uris": published_bsky_uris,
+        "undo_command": f"python3 pipeline/run_daily.py --undo {run_id}",
+    }
+    receipt_file = run_dir / "receipt.json"
+    write_json_atomic(receipt_file, receipt)
+
+    summary = {
+        "ok": True,
+        "run_id": run_id,
+        "brand_id": brand_id,
+        "mode": mode,
+        "daily_clips_count": len(daily_clips),
+        "formats": [f"{c['slot_index']}:{c['format_id']}@{c['slot_local_time']}({c['duration_sec']}s)" for c in daily_clips],
+        "privacy_passed": privacy.passed,
+        "redaction_regions": len(privacy.regions_applied),
+        "broll_mode": (brand_cfg.get("broll") or {}).get("mode"),
+        "flagship_youtube_planned": flagship_manifest is not None,
+        "receipt_file": str(receipt_file),
+        "undo_command": receipt["undo_command"],
+    }
+    print(json.dumps(summary, indent=2))
+    return 0
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="viral-video-engine",
+        description="Portable daily viral video automation engine (5 videos/day + 16:9 YouTube hub).",
+    )
+    parser.add_argument("--brand", default="utlyze-receipts", help="Brand ID under brands/<brand>/brand.json")
+    parser.add_argument("--list-brands", action="store_true", help="List available brand configs and exit")
+    parser.add_argument("--doctor", action="store_true", help="Run toolchain, brand, and provider readiness checks")
+    parser.add_argument("--dry-run", action="store_true", help="Run full planning pipeline without spending credits or posting")
+    parser.add_argument("--draft", action="store_true", help="Create Zernio drafts (safe default when not --dry-run)")
+    parser.add_argument("--schedule", action="store_true", help="Schedule posts to configured Zernio time slots")
+    parser.add_argument("--flagship-youtube", action="store_true", help="Build 16:9 flagship YouTube hub before slicing shorts")
+    parser.add_argument("--input", default="", help="Optional explicit local video file or .cap bundle path")
+    parser.add_argument("--undo", default="", metavar="RUN_ID", help="One-step rollback for a prior run ID")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.list_brands:
+        print(json.dumps({"brands": list_brands()}, indent=2))
+        return 0
+    if args.doctor:
+        return run_doctor(args.brand if "--brand" in (argv or sys.argv[1:]) else None)
+    if args.undo:
+        return run_undo(args.undo)
+    return run_pipeline(args)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

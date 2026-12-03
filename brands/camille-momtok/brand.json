@@ -1,0 +1,302 @@
+{
+  "brand_id": "camille-momtok",
+  "display_name": "Camille Munday — Anti-Aesthetic MomTok",
+  "handle": "@camille_munday",
+  "tagline": "Effortlessly real, zero-friction MomTok polish.",
+  "website": "https://linktr.ee/Camillemunday",
+  "timezone": "America/Denver",
+  "daily_target_count": 5,
+  "render_engine": "hyperframes",
+  "hyperframes_template": "render/hyperframes/camille-momtok",
+  "remotion_composition": "CamilleMomtokShort",
+  "schedule": {
+    "daily_run_hour": 8,
+    "daily_run_minute": 0,
+    "publish_mode": "draft",
+    "slots_local_time": [
+      "09:00",
+      "11:30",
+      "14:00",
+      "17:00",
+      "20:00"
+    ]
+  },
+  "ingest": {
+    "local_dirs": [
+      "./inbox"
+    ],
+    "cap_recordings_dir": "",
+    "google_drive_remotes": [],
+    "dropbox_remote_env": "DROPBOX_RCLONE_REMOTE",
+    "dropbox_remote": "",
+    "dropbox_folder": "/Camille-Raw-Intake",
+    "skip_sponsored_filenames": [
+      "AD_",
+      "_AD",
+      "SPONSORED",
+      "PAID_PARTNER"
+    ],
+    "extensions": [
+      ".mp4",
+      ".mov",
+      ".m4v"
+    ],
+    "skip_patterns": [
+      ".recovery-*",
+      ".upload-locks",
+      "*.tmp",
+      "*.part"
+    ]
+  },
+  "theme": {
+    "name": "Anti-Aesthetic MomTok (03-camille-momtok)",
+    "palette": {
+      "text_primary": "#FFFFFF",
+      "text_shadow_warm": "0 2px 10px rgba(20, 16, 12, 0.55), 0 0 2px rgba(0, 0, 0, 0.65)",
+      "sticker_surface": "#FFFFFF",
+      "sticker_ink": "#161823",
+      "sticker_muted": "#6B6F7B"
+    },
+    "typography": {
+      "hook_font": "Newsreader",
+      "hook_fallback": "Georgia, 'EB Garamond', serif",
+      "hook_weight": 600,
+      "hook_size_px": 56,
+      "hook_line_height": 1.15,
+      "captions_font": "Inter",
+      "captions_weight": 600,
+      "captions_size_px": 40,
+      "captions_words_per_line": "3-5"
+    },
+    "banned_visuals": [
+      "dark_kallaway_boxes",
+      "hormozi_bouncing_karaoke",
+      "red_green_word_coloring",
+      "tier1_fullscreen_takeovers",
+      "saas_hud_overlays",
+      "synthetic_ai_life_broll",
+      "synthetic_ai_kids_or_family",
+      "synthetic_ai_rooms"
+    ]
+  },
+  "safe_zones": {
+    "canvas_9x16": {
+      "width": 1080,
+      "height": 1920
+    },
+    "hook_band_y": [
+      270,
+      460
+    ],
+    "comment_sticker_y": [
+      200,
+      420
+    ],
+    "caption_band_y": [
+      1260,
+      1420
+    ],
+    "universal_9x16": {
+      "x_min": 80,
+      "x_max": 888,
+      "y_min": 270,
+      "y_max": 1440
+    },
+    "instagram_grid_3x4": {
+      "y_min": 240,
+      "y_max": 1680
+    },
+    "instagram_cover_1x1": {
+      "x_min": 90,
+      "x_max": 990,
+      "y_min": 420,
+      "y_max": 1500
+    }
+  },
+  "audio": {
+    "target_lufs": -14.0,
+    "true_peak_db": -1.5,
+    "lra": 11.0,
+    "loudness_fix_note": "Raw talking-head videos average -27.7 to -35.8 LUFS; mandatory normalization to -14 LUFS fixes phone-speaker retention.",
+    "background_music": false,
+    "optional_music_bed_db": -20.0,
+    "silence_trim": {
+      "enabled": true,
+      "gap_sec": 0.65,
+      "head_pad_sec": 0.12,
+      "tail_pad_sec": 0.25,
+      "whitelist_fillers": [
+        "like",
+        "okay guys",
+        "you guys",
+        "literally"
+      ],
+      "bypass_formats": [
+        "FORMAT_C"
+      ]
+    }
+  },
+  "privacy_redaction": {
+    "mandatory": true,
+    "child_privacy_gate": true,
+    "blur_sigma": 22,
+    "mask_color": "#161823",
+    "mask_opacity": 0.0,
+    "regions_normalized": [],
+    "visual_qa_checklist": [
+      "no_school_logos_or_uniform_crests",
+      "no_house_street_numbers_or_mailbox_addresses",
+      "no_visible_license_plates",
+      "no_car_gps_navigation_home_address",
+      "no_synthetic_ai_artifacts_or_fake_rooms"
+    ],
+    "blocklist_terms": [
+      "home address",
+      "street number",
+      "elementary school",
+      "license plate",
+      "phone number"
+    ],
+    "block_email_addresses": true,
+    "block_secret_tokens": true,
+    "block_on_leak_match": true
+  },
+  "broll": {
+    "mode": "none",
+    "fallback_order": [
+      "none"
+    ],
+    "hard_ban_synthetic_life_broll": true,
+    "reason": "Authentic everyday MomTok footage only. Never generate synthetic AI video or images of Camille, family, kids, or rooms in her home."
+  },
+  "apify_comment_miner": {
+    "enabled": true,
+    "token_env": "APIFY_TOKEN",
+    "actor_id": "clockworks/tiktok-comments-scraper",
+    "profile_handle": "@camille_munday",
+    "max_comments": 50,
+    "question_triggers": [
+      "?",
+      "how do you",
+      "why",
+      "do you",
+      "what do you",
+      "where is",
+      "stepmom",
+      "blended family",
+      "baby",
+      "hair"
+    ],
+    "exclude_toxic_terms": [
+      "hate",
+      "ugly",
+      "drama"
+    ]
+  },
+  "formats": [
+    {
+      "id": "FORMAT_A",
+      "slot_time": "09:00",
+      "name": "Micro-Hook Punchline",
+      "badge": "Micro-Hook",
+      "min_sec": 7,
+      "max_sec": 14,
+      "gap_sec": 0.65,
+      "silence_trim_bypass": true,
+      "uses_comment_sticker": false,
+      "notes": "Zero jump-cuts, upper-third warm-shadow white serif hook, loopable ending."
+    },
+    {
+      "id": "FORMAT_A_COMMENT",
+      "slot_time": "11:30",
+      "name": "Comment-Reply Spotlight",
+      "badge": "Comment Reply",
+      "min_sec": 15,
+      "max_sec": 45,
+      "gap_sec": 0.6,
+      "silence_trim_bypass": false,
+      "uses_comment_sticker": true,
+      "notes": "Native white TikTok Comment-Reply sticker matched to Apify mined viewer question."
+    },
+    {
+      "id": "FORMAT_B",
+      "slot_time": "14:00",
+      "name": "Hero Story / Quest / Vlog",
+      "badge": "Story Quest",
+      "min_sec": 55,
+      "max_sec": 85,
+      "gap_sec": 0.65,
+      "silence_trim_bypass": false,
+      "uses_comment_sticker": false,
+      "notes": "Instant <=0.15s spoken hook + tangible prop frame-0, natural 2.0-2.5s real-footage pacing, binary comment prompt."
+    },
+    {
+      "id": "FORMAT_C",
+      "slot_time": "17:00",
+      "name": "Candid Family / Friend Comedy",
+      "badge": "Candid Comedy",
+      "min_sec": 12,
+      "max_sec": 65,
+      "gap_sec": 999.0,
+      "silence_trim_bypass": true,
+      "uses_comment_sticker": false,
+      "notes": "HARD BYPASS silence cutting so unscripted comedic pauses survive intact; -14 LUFS voice lift + single static serif premise line."
+    },
+    {
+      "id": "FORMAT_D",
+      "slot_time": "20:00",
+      "name": "Anti-Aesthetic GRWM / Haul / Debate",
+      "badge": "GRWM Debate",
+      "min_sec": 45,
+      "max_sec": 90,
+      "gap_sec": 0.65,
+      "silence_trim_bypass": false,
+      "uses_comment_sticker": false,
+      "notes": "Soft jump-cuts, subtle clean lower-mid captions, frame-0 searchable serif title, low-friction binary debate CTA."
+    }
+  ],
+  "publishing": {
+    "provider": "zernio",
+    "public_post_requires_approval": true,
+    "flagship_youtube_first": false,
+    "made_with_ai_disclosure": false,
+    "footer": "",
+    "caption_rules": {
+      "max_chars": 100,
+      "max_hashtags": 4,
+      "min_hashtags": 2,
+      "voice": "1 casual warm self-deprecating sentence, 1-2 natural emojis, zero corporate jargon, zero em-dashes"
+    },
+    "accounts": {
+      "tiktok": "${ZERNIO_ACCOUNT_TIKTOK}",
+      "instagram": "${ZERNIO_ACCOUNT_INSTAGRAM}",
+      "youtube": "${ZERNIO_ACCOUNT_YOUTUBE}"
+    },
+    "tiktok_settings": {
+      "privacy_level": "PUBLIC_TO_EVERYONE",
+      "allow_comment": true,
+      "allow_duet": true,
+      "allow_stitch": true,
+      "content_preview_confirmed": true,
+      "express_consent_given": true
+    },
+    "instagram_settings": {
+      "shareToFeed": true
+    },
+    "hashtags": [
+      "#momsoftiktok",
+      "#momtok",
+      "#stepmomsoftiktok",
+      "#blendedfamily"
+    ],
+    "funnel_cta": {
+      "youtube_handle": "@camille_munday",
+      "domain": "linktr.ee/Camillemunday",
+      "soft_prompts": [
+        "Talk me out of it",
+        "Drop recs below",
+        "Linked in LTK"
+      ]
+    }
+  }
+}

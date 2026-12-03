@@ -1,0 +1,362 @@
+{
+  "brand_id": "utlyze-receipts",
+  "display_name": "Utlyze — Receipts",
+  "handle": "@utlyzelabs",
+  "founder_handle": "@of1ai",
+  "tagline": "Every video is a receipt. Real screens, real numbers, real builds.",
+  "website": "https://www.utlyze.com",
+  "repo_url": "https://github.com/CryptoJym/viral-video-engine",
+  "timezone": "America/Denver",
+  "daily_target_count": 5,
+  "render_engine": "hyperframes",
+  "hyperframes_template": "render/hyperframes/utlyze-receipts",
+  "remotion_composition": "UtlyzeReceiptsShort",
+  "youtube_cover_composition": "YoutubeFlagshipCover",
+  "schedule": {
+    "daily_run_hour": 12,
+    "daily_run_minute": 0,
+    "publish_mode": "draft",
+    "slots_local_time": [
+      "12:30",
+      "14:30",
+      "16:30",
+      "18:30",
+      "20:30"
+    ]
+  },
+  "ingest": {
+    "local_dirs": [
+      "~/Downloads",
+      "./inbox"
+    ],
+    "cap_recordings_dir": "~/Library/Application Support/so.cap.desktop/recordings",
+    "prefer_raw_cap_tracks": true,
+    "google_drive_remotes_env": "GDRIVE_RCLONE_REMOTES",
+    "google_drive_remotes": [],
+    "dropbox_remote": "",
+    "extensions": [
+      ".mp4",
+      ".mov",
+      ".m4v",
+      ".mkv"
+    ],
+    "skip_patterns": [
+      ".recovery-*",
+      ".upload-locks",
+      "*.tmp",
+      "*.part"
+    ],
+    "transcription_hints": [
+      "Utlyze",
+      "Antigravity",
+      "Hindsight",
+      "Zernio",
+      "HyperFrames",
+      "Remotion",
+      "Seedance",
+      "Sunra",
+      "Gemini Omni"
+    ]
+  },
+  "theme": {
+    "name": "Receipts (Video-Only Feed System)",
+    "website_exception_note": "utlyze.com keeps Keel reading rules; Receipts applies to vertical and YouTube video only.",
+    "palette": {
+      "obsidian": "#06070A",
+      "ink": "#F4F6F9",
+      "cobalt_signal": "#3B7BFF",
+      "ember": "#FF5A36",
+      "ash": "#11141B",
+      "fog_line": "rgba(244, 246, 249, 0.16)"
+    },
+    "banned_colors": [
+      "purple",
+      "teal",
+      "gold",
+      "cyan",
+      "amber",
+      "lime",
+      "neon_green",
+      "gradients"
+    ],
+    "typography": {
+      "captions_font": "Atkinson Hyperlegible Next",
+      "captions_weight": 800,
+      "captions_size_px": 70,
+      "captions_words_per_line": "2-3",
+      "headline_font": "Newsreader",
+      "headline_style": "italic",
+      "headline_weight": 600,
+      "headline_size_px": 124,
+      "mono_font": "Atkinson Hyperlegible Mono",
+      "mono_weight": 600,
+      "badge_size_px": 44,
+      "badge_uppercase": true
+    },
+    "motion": {
+      "motif": "utlyze_morse_dot",
+      "morse_word": "AI",
+      "morse_pattern": ".- ..",
+      "frame_0_motion_required": true,
+      "no_logo_intro": true,
+      "no_fake_count_up": true,
+      "enter_ease": "cubic-bezier(0, 0, 0.2, 1)",
+      "enter_ms": 200,
+      "emphasis_overshoot": 1.06,
+      "emphasis_ms": 120,
+      "exit_ease": "cubic-bezier(0.4, 0, 1, 1)",
+      "exit_ms": 160,
+      "receipt_slide_ease": "cubic-bezier(0.2, 0.8, 0.2, 1)",
+      "myth_strike_frames": 6,
+      "receipt_slide_frames": 16,
+      "punch_in_scale_range": [
+        1.04,
+        1.12
+      ],
+      "cursor_click_zoom_factor": 2.2
+    }
+  },
+  "safe_zones": {
+    "canvas_9x16": {
+      "width": 1080,
+      "height": 1920
+    },
+    "universal_9x16": {
+      "x_min": 80,
+      "x_max": 888,
+      "y_min": 288,
+      "y_max": 1248
+    },
+    "screen_zone_y": [
+      220,
+      1150
+    ],
+    "face_zone_y": [
+      1150,
+      1700
+    ],
+    "caption_band_y": [
+      1180,
+      1320
+    ],
+    "instagram_grid_3x4": {
+      "y_min": 240,
+      "y_max": 1680
+    },
+    "instagram_feed_4x5": {
+      "y_min": 285,
+      "y_max": 1635
+    },
+    "instagram_cover_1x1": {
+      "x_min": 90,
+      "x_max": 990,
+      "y_min": 420,
+      "y_max": 1500
+    }
+  },
+  "audio": {
+    "target_lufs": -14.0,
+    "true_peak_db": -1.5,
+    "lra": 11.0,
+    "background_music": false,
+    "voice_only_default": true,
+    "silence_trim": {
+      "enabled": true,
+      "gap_sec": 0.55,
+      "head_pad_sec": 0.12,
+      "tail_pad_sec": 0.2,
+      "strip_setup_openers": [
+        "so today",
+        "hey guys",
+        "in this video",
+        "let's talk about",
+        "walk through with you guys"
+      ],
+      "bypass_formats": []
+    }
+  },
+  "privacy_redaction": {
+    "mandatory": true,
+    "blur_sigma": 24,
+    "mask_color": "#11141B",
+    "mask_opacity": 0.72,
+    "regions_normalized": [
+      {
+        "name": "macos_notification_column",
+        "x": 0.78,
+        "y": 0.0,
+        "w": 0.22,
+        "h": 0.52
+      },
+      {
+        "name": "app_left_sidebar",
+        "x": 0.0,
+        "y": 0.0,
+        "w": 0.19,
+        "h": 1.0
+      },
+      {
+        "name": "browser_tabs_and_bookmarks",
+        "x": 0.0,
+        "y": 0.0,
+        "w": 1.0,
+        "h": 0.1
+      }
+    ],
+    "blocklist_terms": [
+      "INTERNAL ONLY",
+      "NDA Private",
+      "Credit Card Alert",
+      "Password Alert",
+      "Chrome is being controlled by automated test software",
+      "private-key",
+      "BEGIN OPENSSH PRIVATE KEY",
+      "Bearer "
+    ],
+    "extra_blocklist_env": "PRIVACY_BLOCKLIST_PATH",
+    "block_email_addresses": true,
+    "block_secret_tokens": true,
+    "block_on_leak_match": true
+  },
+  "broll": {
+    "mode": "sunra",
+    "fallback_order": [
+      "sunra",
+      "gemini-omni-1.2-flash",
+      "flow-cua"
+    ],
+    "primary_model": "seedance-2.5",
+    "fast_model": "seedance-2.5-flash",
+    "omni_model": "gemini-omni-1.2-flash",
+    "max_inserts_per_20s": 1,
+    "never_cover_spoken_numbers": true,
+    "style_name": "matte-lab",
+    "style_prompt": "Physical object in a matte obsidian black studio with one crisp cobalt rim light (#3B7BFF), macro lens, slow push-in, 2-3 seconds, no people, no glowing holographic brains, no blue circuit-board stock, no text."
+  },
+  "formats": [
+    {
+      "id": "MYTH",
+      "name": "Myth-buster",
+      "badge": "MYTH ✕",
+      "accent": "#FF5A36",
+      "min_sec": 20,
+      "max_sec": 35,
+      "shape": "false belief -> ember strike -> cobalt receipt -> one-line rule",
+      "silence_trim_bypass": false,
+      "save_line": "Save the rule →"
+    },
+    {
+      "id": "HOW",
+      "name": "60-second tactical",
+      "badge": "HOW ▸",
+      "accent": "#3B7BFF",
+      "min_sec": 45,
+      "max_sec": 60,
+      "shape": "outcome promise -> 3 concrete steps on screen -> SaveCard",
+      "silence_trim_bypass": false,
+      "save_line": "3 steps · save this"
+    },
+    {
+      "id": "PROOF",
+      "name": "Live proof / screen demo",
+      "badge": "PROOF ●",
+      "accent": "#3B7BFF",
+      "min_sec": 30,
+      "max_sec": 45,
+      "shape": "measured number first -> redacted 4K screen proof -> operator takeaway",
+      "silence_trim_bypass": false,
+      "save_line": "The numbers →"
+    },
+    {
+      "id": "FRAME",
+      "name": "Framework breakdown",
+      "badge": "FRAME ▦",
+      "accent": "#F4F6F9",
+      "min_sec": 45,
+      "max_sec": 75,
+      "shape": "name the system -> build 3-5 cell grid -> SaveCard",
+      "silence_trim_bypass": false,
+      "save_line": "Checklist inside"
+    },
+    {
+      "id": "LESSON",
+      "name": "Contrarian builder lesson",
+      "badge": "LESSON ↺",
+      "accent": "#FF5A36",
+      "min_sec": 30,
+      "max_sec": 50,
+      "shape": "confession or surprise -> what changed in production -> concrete lesson",
+      "silence_trim_bypass": false,
+      "save_line": "Read the receipt →"
+    }
+  ],
+  "hook_rules": {
+    "max_first_word_sec": 0.2,
+    "skip_first_session_sec": 30.0,
+    "headline_max_words": 7,
+    "open_loop_by_sec": 3.0,
+    "banned_openers": [
+      "hey guys",
+      "in this video",
+      "let's talk about",
+      "so today i'm going to",
+      "welcome back"
+    ]
+  },
+  "publishing": {
+    "provider": "zernio",
+    "public_post_requires_approval": true,
+    "flagship_youtube_first": true,
+    "youtube_category_id": "28",
+    "youtube_default_visibility": "unlisted",
+    "made_with_ai_disclosure": true,
+    "footer": "Made with AI at Utlyze",
+    "accounts": {
+      "youtube": "${ZERNIO_ACCOUNT_YOUTUBE}",
+      "tiktok": "${ZERNIO_ACCOUNT_TIKTOK}",
+      "instagram": "${ZERNIO_ACCOUNT_INSTAGRAM}",
+      "twitter": "${ZERNIO_ACCOUNT_X}",
+      "bluesky": "${ZERNIO_ACCOUNT_BLUESKY}",
+      "linkedin": "${ZERNIO_ACCOUNT_LINKEDIN}",
+      "threads": "${ZERNIO_ACCOUNT_THREADS}"
+    },
+    "tiktok_settings": {
+      "privacy_level": "PUBLIC_TO_EVERYONE",
+      "allow_comment": true,
+      "allow_duet": true,
+      "allow_stitch": true,
+      "content_preview_confirmed": true,
+      "express_consent_given": true
+    },
+    "instagram_settings": {
+      "shareToFeed": true
+    },
+    "x_thread_policy": {
+      "zero_links_in_post_1": true,
+      "no_leading_mention": true,
+      "max_video_sec": 135,
+      "max_video_mb": 500
+    },
+    "bluesky_policy": {
+      "zernio_max_sec": 60,
+      "zernio_max_mb": 50,
+      "atproto_max_sec": 600,
+      "atproto_max_mb": 300,
+      "max_graphemes": 300,
+      "attach_vtt_captions": true
+    },
+    "hashtags": [
+      "#utlyze",
+      "#aiautomation",
+      "#aiworkflow",
+      "#buildinpublic"
+    ],
+    "funnel_cta": {
+      "youtube_handle": "@utlyzelabs",
+      "brand_youtube_handle": "@utlyzeit",
+      "domain": "utlyze.com",
+      "repo_url": "https://github.com/CryptoJym/viral-video-engine",
+      "ig_comment_keyword": "PIPELINE"
+    }
+  }
+}

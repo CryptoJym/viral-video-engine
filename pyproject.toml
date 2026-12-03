@@ -1,0 +1,35 @@
+[build-system]
+requires = ["setuptools>=69.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "viral-video-engine"
+version = "0.1.0"
+description = "Portable open-source daily viral video automation engine for local/Cap/Drive/Dropbox ingest, privacy redaction, <3s hook atomization, HyperFrames/Remotion rendering, and multi-platform Zernio + Bluesky ATProto publishing."
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = []
+
+[project.optional-dependencies]
+gemini = [
+  "google-genai>=2.30.1",
+]
+whisper = [
+  "openai-whisper>=20240930",
+]
+mlx = [
+  "mlx-whisper>=0.4.0",
+]
+ocr = [
+  "pillow>=10.0.0",
+]
+all = [
+  "google-genai>=2.30.1",
+  "pillow>=10.0.0",
+]
+
+[project.scripts]
+viral-video-engine = "pipeline.run_daily:main"
+
+[tool.setuptools.packages.find]
+include = ["pipeline*"]

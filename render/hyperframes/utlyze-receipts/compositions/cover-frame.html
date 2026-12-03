@@ -1,0 +1,91 @@
+<template>
+  <style>
+    #root {
+      position: absolute;
+      inset: 0;
+      background: transparent;
+      font-family: "Atkinson Hyperlegible Next", sans-serif;
+    }
+
+    /* Strictly inside Instagram 1:1 (x:90..990, y:420..1500) AND 3:4 (y:240..1680) cover box */
+    .cf-ig-safe-box {
+      position: absolute;
+      left: 120px;
+      top: 430px;
+      width: 760px;
+      height: 540px;
+      padding: 40px;
+      background: #11141b;
+      border: 1px solid rgba(244, 246, 249, 0.16);
+      border-radius: 18px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+    }
+
+    .cf-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    #cf-badge {
+      padding: 10px 22px;
+      background: #3b7bff;
+      color: #f4f6f9;
+      font-family: "Atkinson Hyperlegible Mono", monospace;
+      font-size: 28px;
+      font-weight: 700;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      border-radius: 6px;
+    }
+
+    #cf-series {
+      font-family: "Atkinson Hyperlegible Mono", monospace;
+      font-size: 32px;
+      font-weight: 700;
+      color: #a8b0bf;
+    }
+
+    #cf-thesis {
+      font-family: "Newsreader", serif;
+      font-style: italic;
+      font-weight: 600;
+      font-size: 92px;
+      line-height: 1.06;
+      color: #f4f6f9;
+    }
+
+    #cf-save-line {
+      font-family: "Atkinson Hyperlegible Mono", monospace;
+      font-size: 28px;
+      font-weight: 600;
+      color: #3b7bff;
+    }
+  </style>
+
+  <div id="root" data-composition-id="cover-frame" data-width="1080" data-height="1920">
+    <div id="cf-clip" class="clip" data-start="0" data-duration="2.5">
+      <div id="cf-card" class="cf-ig-safe-box">
+        <div class="cf-header">
+          <div id="cf-badge" data-var-text="pillar_badge">PROOF ●</div>
+          <div id="cf-series" data-var-text="series_number">#014</div>
+        </div>
+        <h2 id="cf-thesis" data-var-text="cover_thesis">Positive feedback beats yelling</h2>
+        <div id="cf-save-line" data-var-text="cover_save_line">3 steps · save this</div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const tl = gsap.timeline({ paused: true });
+    tl.fromTo(
+      "#cf-card",
+      { scale: 0.95, opacity: 0 },
+      { scale: 1.0, opacity: 1, duration: 0.25, ease: "power2.out" },
+      0
+    );
+    window.__timelines["cover-frame"] = tl;
+  </script>
+</template>
