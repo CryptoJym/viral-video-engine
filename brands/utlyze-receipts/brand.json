@@ -1,5 +1,8 @@
 {
   "brand_id": "utlyze-receipts",
+  "stream": "human_main",
+  "human_only": true,
+  "utm_campaign_prefix": "receipts",
   "display_name": "Utlyze — Receipts",
   "handle": "@utlyzelabs",
   "founder_handle": "@of1ai",
@@ -417,7 +420,7 @@
       1080,
       1920
     ],
-    "base_mode": "auto",
+    "base_mode": "raw",
     "paid_generation": false,
     "infisical_project": "new-reward",
     "schedule_lead_minutes": 15,

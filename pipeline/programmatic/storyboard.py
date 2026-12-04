@@ -12,6 +12,7 @@ from urllib.parse import urlencode
 FEEDBACK_PATH = Path("/Users/utlyze/Projects/social-performance/state/feedback-ledger.json")
 BRIEF_SCHEMA = "utlyze-trend-brief/1"
 LANDING_PAGE = "https://www.utlyze.com/"
+AI_DISCLOSURE = "Made with AI at Utlyze."
 APPROVED_SKILLS = ("ss-video-brief", "ss-social-post", "ss-creative-concepts", "ss-claim-check")
 
 # The Second String briefs supply the timed shot and cutdown structure. Art+War
@@ -78,6 +79,8 @@ def parse_deadline(value: str) -> dt.datetime:
 
 
 def channel_utm(board: dict, source: str, variant: str, medium: str = "organic_social") -> dict[str, str]:
+    if board.get("edition"):
+        variant = f'{variant}-{board["edition"]}'
     return {
         "utm_source": source,
         "utm_medium": medium,
@@ -118,6 +121,7 @@ def _weight(weights, key: str) -> float:
 
 def build_storyboards(
     brief: dict, now: dt.datetime, *, limit: int = 1, feedback_path: Path | None = None,
+    utm_campaign_prefix: str | None = None, persona: str | None = None,
 ) -> list[dict]:
     if not isinstance(brief, dict) or (brief.get("schema") or brief.get("schema_version")) != BRIEF_SCHEMA:
         raise ValueError(f"Expected {BRIEF_SCHEMA}")
@@ -186,10 +190,13 @@ def build_storyboards(
             "topic": tagline, "trend_tag": tag, "trend_id": source_id or tag, "publish_by_iso": deadline.isoformat(),
             "duration": start, "beats": beats, "format": chosen, "hashtags": ["#Utlyze"],
             "source_format": format_id, "score": score,
-            "campaign": f"team-builder-{now.date().isoformat()}",
+            "campaign": (f"{utm_campaign_prefix}_{now.date().isoformat()}" if utm_campaign_prefix
+                         else f"team-builder-{now.date().isoformat()}"),
             "internal_sources": {"second_string_skills": APPROVED_SKILLS,
                                  "principles": ["AW-02", "AW-04", "AW-07", "AW-08"]},
         }
+        if persona:
+            board.update(persona=persona, made_with_ai=True, footer=AI_DISCLOSURE)
         board["cta"] = cta_url(channel_utm(board, "utlyze", "master"))
         candidates.append((score, deadline, tag, board))
 
@@ -199,3 +206,18 @@ def build_storyboards(
     if not selected:
         raise ValueError("Trend brief has no usable, unexpired topics")
     return list(selected.values())[:limit]
+
+
+def lab_followup(board: dict) -> dict:
+    """Open the second master with the playbook's test rather than its setup."""
+    opening, *beats = board["beats"]
+    test = next(beat for beat in beats if beat["role"] == "test")
+    followup = {
+        **board, "edition": "test-first",
+        "beats": [{**opening, "voice": test["voice"]}, *(
+            {**beat, "voice": "Compare the result with what you expected."} if beat is test else beat
+            for beat in beats
+        )],
+    }
+    followup["cta"] = cta_url(channel_utm(followup, "utlyze", "master"))
+    return followup

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import argparse
 from dataclasses import dataclass
 from html import escape
 import json
@@ -17,12 +18,15 @@ from pipeline.adapters.apple_photos import export_photos_asset, scan_apple_photo
 from pipeline.adapters.cloud_sync import ProcessedLedger
 from pipeline.adapters.local_cap import CapSegment, IngestAsset, concat_cap_segments, scan_local_and_cap
 from pipeline.broll.router import route_broll
-from pipeline.config import REPO_ROOT, get_secret
+from pipeline.config import REPO_ROOT, get_secret, write_json_atomic
+from pipeline.programmatic import avatar_local, avatar_sunra
+from pipeline.programmatic.avatar_local import probe_video
 from pipeline.redact import apply_video_redaction
 from pipeline.transcribe_and_cut import transcribe_media
 from pipeline.programmatic.storyboard import TOPIC_TERMS
 
 FPS = 30
+AVATAR_ENGINES = ("auto", "musetalk", "sunra", "ffmpeg")
 ENCODE_VIDEO = ("-c:v", "libx264", "-profile:v", "high", "-preset", "veryfast",
                 "-crf", "19", "-threads", "4", "-pix_fmt", "yuv420p", "-movflags", "+faststart")
 
@@ -33,6 +37,7 @@ class BaseVideo:
     renderer: str
     cues: list[dict]
     source: dict | None = None
+    avatar: dict | None = None
 
 
 def ffmpeg(*args: str | Path, loglevel: str = "error", cwd: Path | None = None) -> str:
@@ -44,14 +49,6 @@ def ffmpeg(*args: str | Path, loglevel: str = "error", cwd: Path | None = None) 
     if result.returncode:
         raise RuntimeError(f"FFmpeg failed ({result.returncode}): {result.stderr[-1500:]}")
     return result.stderr
-
-
-def probe_video(path: Path) -> dict:
-    result = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)],
-        check=True, capture_output=True, text=True, timeout=30,
-    )
-    return json.loads(result.stdout)
 
 
 def loudness(path: Path, audio_filter: str = "") -> dict:
@@ -327,16 +324,113 @@ def _raw_base(board: dict, cfg: dict, out: Path, ledger: ProcessedLedger, check_
     return None
 
 
+def _mux_base(
+    picture: Path, audio: Path, target: Path, duration: float, voice: str,
+    *, size: tuple[int, int] | None = None,
+) -> None:
+    video_options = ("-c:v", "copy")
+    if size is not None:
+        width, height = size
+        video_options = (
+            "-vf", f"fps={FPS},scale={width}:{height}:force_original_aspect_ratio=decrease,"
+                   f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,"
+                   "tpad=stop_mode=clone:stop_duration=0.5",
+            *ENCODE_VIDEO,
+        )
+    ffmpeg("-i", picture, "-i", audio, "-map", "0:v:0", "-map", "1:a:0",
+           "-af", voice, "-t", str(duration), *video_options,
+           "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", target)
+
+
+def _avatar_base(
+    board: dict, out: Path, *, key: str, voice_id: str, size: tuple[int, int],
+    engine: str, sunra_model: str, template: Path | None, offline: bool,
+) -> BaseVideo:
+    if engine == "sunra" and offline:
+        raise ValueError("Sunra requires online mode")
+    if engine in {"auto", "sunra"} and sunra_model not in avatar_sunra.MODELS:
+        raise ValueError(f"Unsupported Sunra avatar model: {sunra_model}")
+    duration = board["duration"]
+    failures = {}
+    order = ("musetalk", "sunra", "ffmpeg") if engine == "auto" else (engine,)
+    with tempfile.TemporaryDirectory(prefix=".avatar-build-", dir=out) as folder:
+        work = Path(folder)
+        cues = _synthesize(board, work, key, voice_id)
+        audio = work / "narration.wav"
+        voice = voice_filter(audio, duration=duration)
+        picture = work / "picture.mp4"
+        staged = work / "base.mp4"
+        for renderer in order:
+            metadata = {}
+            try:
+                if renderer == "musetalk":
+                    if (offline and not avatar_local.on_studio1()) or not avatar_local.service_ready():
+                        raise RuntimeError("Studio1 MuseTalk service is unavailable")
+                    local_template = template
+                    if template and template.suffix.lower() in {".jpg", ".jpeg"}:
+                        local_template = work / "template.png"
+                        ffmpeg("-i", template.resolve(), "-frames:v", "1", local_template)
+                    metadata = avatar_local.render_avatar(audio, picture, template=local_template)
+                elif renderer == "sunra":
+                    if offline or template is None:
+                        raise RuntimeError("Sunra requires online mode and an avatar template")
+                    portrait = template
+                    if template.suffix.lower() == ".mp4":
+                        portrait = work / "portrait.png"
+                        ffmpeg("-i", template.resolve(), "-frames:v", "1", portrait)
+                    # Mono PCM fits Fabric's size limit without MP3 encoder padding at duration limits.
+                    narration = work / "sunra-voice.wav"
+                    ffmpeg("-i", audio, "-vn", "-ac", "1", "-ar", "32000", narration)
+                    prompt = ""
+                    if sunra_model == "happy-horse-1.1":
+                        script = " ".join(beat["voice"] for beat in board["beats"])
+                        prompt = f"Presenter speaking to camera. Speech only, no music. Say: {script}"
+                    metadata = avatar_sunra.render_avatar(
+                        portrait, narration, picture, model=sunra_model, prompt=prompt,
+                    )
+                else:
+                    _picture(board, work, size, None, offline=True)
+
+                avatar_size = size if renderer != "ffmpeg" else None
+                if avatar_size is not None:
+                    media = metadata.get("ffprobe") or probe_video(picture)
+                    visual = next(s for s in media["streams"] if s["codec_type"] == "video")
+                    video_seconds = float(visual.get("duration", media["format"]["duration"]))
+                    if video_seconds < duration - 0.4:
+                        raise RuntimeError("Avatar picture ended before the narration")
+                    if "ffprobe" in metadata:
+                        media["format"].pop("filename", None)
+                _mux_base(picture, audio, staged, duration, voice, size=avatar_size)
+            except (OSError, RuntimeError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as exc:
+                if engine != "auto" or renderer == "ffmpeg":
+                    raise
+                reason = str(exc) if type(exc) is RuntimeError or isinstance(exc, avatar_sunra.SunraError) else type(exc).__name__
+                failures[renderer] = {"reason": reason, **(getattr(exc, "metadata", None) or metadata)}
+                continue
+
+            target = out / "base.mp4"
+            avatar = {"requested_engine": engine, **metadata, "fallbacks": failures}
+            staged.replace(target)
+            write_json_atomic(out / "base.json", {
+                "renderer": renderer, "cues": cues, "source": None, "avatar": avatar,
+            }, mode=0o600)
+            return BaseVideo(target, renderer, cues, avatar=avatar)
+    raise RuntimeError("No base renderer completed")
+
+
 def build_base(
     board: dict, cfg: dict, out: Path, *, offline: bool,
-    ledger: ProcessedLedger, check_copy,
+    ledger: ProcessedLedger, check_copy, avatar_engine: str = "ffmpeg",
+    sunra_model: str = "veed-fabric-1.0", avatar_template: str | None = None,
 ) -> BaseVideo:
+    if avatar_engine not in AVATAR_ENGINES:
+        raise ValueError(f"avatar_engine must be one of {', '.join(AVATAR_ENGINES)}")
     out.mkdir(parents=True, exist_ok=True)
     settings = cfg.get("base_video_retune") or {}
     mode = settings.get("base_mode", "auto")
     if mode not in {"auto", "raw", "programmatic"}:
         raise ValueError("base_mode must be auto, raw, or programmatic")
-    if not offline and mode in {"auto", "raw"}:
+    if avatar_engine == "ffmpeg" and not offline and mode in {"auto", "raw"}:
         recording = _raw_base(board, cfg, out, ledger, check_copy)
         if recording:
             return recording
@@ -347,13 +441,49 @@ def build_base(
     project = settings.get("infisical_project", "new-reward")
     voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "")
     key = get_secret("ELEVENLABS_API_KEY", "ELEVENLABS_API_KEY", project) if paid and voice_id else ""
-    broll = _matte_broll(cfg, out, project, check_copy) if paid else None
     size = tuple(settings.get("base_size", (1080, 1920)))
+    if avatar_engine != "ffmpeg":
+        for beat in board["beats"]:
+            check_copy(beat["voice"], cfg)
+        template = avatar_template or settings.get("avatar_template")
+        return _avatar_base(
+            board, out, key=key, voice_id=voice_id, size=size, engine=avatar_engine,
+            sunra_model=sunra_model, template=Path(template) if template else None, offline=offline,
+        )
+
+    broll = _matte_broll(cfg, out, project, check_copy) if paid else None
     renderer = _picture(board, out, size, broll, offline=offline)
     cues = _synthesize(board, out, key, voice_id)
     audio = out / "narration.wav"
     target = out / "base.mp4"
-    ffmpeg("-i", out / "picture.mp4", "-i", audio, "-map", "0:v:0", "-map", "1:a:0",
-           "-af", voice_filter(audio, duration=board["duration"]), "-t", str(board["duration"]),
-           "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", target)
+    _mux_base(out / "picture.mp4", audio, target, board["duration"],
+              voice_filter(audio, duration=board["duration"]))
     return BaseVideo(target, renderer, cues)
+
+
+def main(argv: list[str] | None = None) -> int:
+    from pipeline.config import load_brand_config
+    from pipeline.programmatic.run_channel_loop import check_public_copy
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--storyboard", type=Path, required=True, help="One storyboard JSON object")
+    parser.add_argument("--out", type=Path, required=True, help="Directory for the master")
+    parser.add_argument("--brand", default="utlyze-receipts")
+    parser.add_argument("--avatar-engine", choices=AVATAR_ENGINES, default="ffmpeg")
+    parser.add_argument("--sunra-model", choices=avatar_sunra.MODELS, default=avatar_sunra.DEFAULT_MODEL)
+    parser.add_argument("--avatar-template", "--template", help="MuseTalk MP4 loop or Sunra portrait PNG/JPG")
+    parser.add_argument("--offline", action="store_true")
+    args = parser.parse_args(argv)
+    cfg = load_brand_config(args.brand)
+    cfg.setdefault("base_video_retune", {})["base_mode"] = "programmatic"
+    base = build_base(
+        json.loads(args.storyboard.read_text()), cfg, args.out, offline=args.offline,
+        ledger=ProcessedLedger(args.out / "processed.json"), check_copy=check_public_copy,
+        avatar_engine=args.avatar_engine, sunra_model=args.sunra_model, avatar_template=args.avatar_template,
+    )
+    print(base.path)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
