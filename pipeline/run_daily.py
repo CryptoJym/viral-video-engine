@@ -431,7 +431,12 @@ def run_pipeline(args: argparse.Namespace) -> int:
             rendered_clips.append({"slot_index": clip["slot_index"], "redacted_source": bool(redaction_exec.get("applied")), **cut_res})
 
     # 8. Publishing Payloads (Zernio + optional direct Bluesky ATProto)
-    schedule_iso = build_scheduled_iso_times((brand_cfg.get("schedule") or {}).get("slots_local_time") or [])
+    sched_date_arg = str(getattr(args, "schedule_date", "") or "").strip()
+    sched_date = dt.date.fromisoformat(sched_date_arg) if sched_date_arg else None
+    schedule_iso = build_scheduled_iso_times(
+        (brand_cfg.get("schedule") or {}).get("slots_local_time") or [],
+        run_date=sched_date,
+    )
     timezone_name = str(brand_cfg.get("timezone") or os.environ.get("ZERNIO_TIMEZONE") or "America/Denver")
 
     zernio = ZernioClient()
@@ -654,6 +659,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true", help="Run full planning pipeline without spending credits or posting")
     parser.add_argument("--draft", action="store_true", help="Create Zernio drafts (safe default when not --dry-run)")
     parser.add_argument("--schedule", action="store_true", help="Schedule posts to configured Zernio time slots")
+    parser.add_argument("--schedule-date", default="", help="Optional YYYY-MM-DD local date for --schedule slots (defaults to today)")
     parser.add_argument("--flagship-youtube", action="store_true", help="Build 16:9 flagship YouTube hub before slicing shorts")
     parser.add_argument("--input", default="", help="Optional explicit local video file or .cap bundle path")
     parser.add_argument("--loops", type=int, choices=[1, 2, 3], default=None, help="Refinement loop tier (1|2|3) recorded in ROI metadata")

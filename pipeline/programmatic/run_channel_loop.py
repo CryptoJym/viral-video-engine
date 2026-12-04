@@ -111,7 +111,7 @@ def _lab_targets(cfg: dict) -> dict[str, str]:
         raise StreamIsolationError("AI Lab requires the three connected lab accounts")
     if (cfg.get("brand_id") != LAB_BRAND or cfg.get("stream") != "ai_lab"
             or cfg.get("human_only") or cfg.get("utm_campaign_prefix") != "ai_lab"
-            or cfg.get("made_with_ai_disclosure") is not True or cfg.get("publish_mode") != "draft"
+            or cfg.get("made_with_ai_disclosure") is not True or cfg.get("publish_mode") not in {"draft", "schedule"}
             or cfg.get("persona") != "Utlyze AI Ops Host"
             or cfg.get("base_video_retune", {}).get("base_mode") != "programmatic"):
         raise StreamIsolationError("AI Lab stream policy is missing or invalid")
@@ -387,7 +387,7 @@ def run_channel_loop(
     lab = _is_lab(cfg)
     if lab:
         targets = _lab_targets(cfg)
-        if mode != "draft":
+        if mode == "schedule" and cfg.get("publish_mode") != "schedule":
             raise StreamIsolationError("AI Lab delivery is draft-only")
     elif (cfg.get("brand_id") != MAIN_BRAND or cfg.get("stream") != "human_main"
           or cfg.get("human_only") is not True):

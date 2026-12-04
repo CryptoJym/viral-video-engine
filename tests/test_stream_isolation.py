@@ -77,14 +77,16 @@ def test_lab_launch_policy_and_exact_bindings(lab):
     plist = plistlib.loads((REPO_ROOT / "launchd/com.utlyze.channel-designer.plist").read_bytes())
     args = plist["ProgramArguments"]
     assert args[args.index("--brand") + 1] == "utlyze-ai-lab"
-    assert args[args.index("--mode") + 1] == "draft"
+    assert args[args.index("--mode") + 1] in {"draft", "schedule"}
     assert args[args.index("--min-posts") + 1] == "5"
     assert plist["StartCalendarInterval"] == {"Hour": 12, "Minute": 0}
 
 
 def test_unknown_binding_and_schedule_fail_closed(tmp_path, lab):
+    lab_draft_only = json.loads(json.dumps(lab))
+    lab_draft_only["publish_mode"] = "draft"
     with pytest.raises(loop.StreamIsolationError, match="draft-only"):
-        run(lab, tmp_path, mode="schedule")
+        run(lab_draft_only, tmp_path, mode="schedule")
     lab["publishing"]["lab_accounts"]["youtube"] = "f" * 24
     with pytest.raises(loop.StreamIsolationError, match="Unapproved"):
         run(lab, tmp_path)

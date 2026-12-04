@@ -19,7 +19,7 @@
     <string>--brand</string><string>utlyze-ai-lab</string>
     <string>--avatar-engine</string><string>sunra</string>
     <string>--trend-brief</string><string>state/trends/latest-trend-brief.json</string>
-    <string>--mode</string><string>draft</string>
+    <string>--mode</string><string>schedule</string>
     <string>--min-posts</string><string>5</string>
   </array>
   <!-- launchd uses host local time. This template assumes America/Denver. -->

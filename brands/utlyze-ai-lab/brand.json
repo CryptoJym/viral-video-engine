@@ -9,7 +9,7 @@
   "made_with_ai_disclosure": true,
   "persona": "Utlyze AI Ops Host",
   "min_daily_posts": 5,
-  "publish_mode": "draft",
+  "publish_mode": "schedule",
   "protected_main_account_ids": [
     "6a5fb568542d8bc5a695eda5",
     "6a1744fd2b2567671a510f33",
