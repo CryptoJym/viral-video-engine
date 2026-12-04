@@ -346,7 +346,11 @@
       "twitter": "${ZERNIO_ACCOUNT_X}",
       "bluesky": "${ZERNIO_ACCOUNT_BLUESKY}",
       "linkedin": "${ZERNIO_ACCOUNT_LINKEDIN}",
-      "threads": "${ZERNIO_ACCOUNT_THREADS}"
+      "threads": "${ZERNIO_ACCOUNT_THREADS}",
+      "youtube_labs": "${ZERNIO_ACCOUNT_YOUTUBE_LABS}",
+      "linkedin_founder": "${ZERNIO_ACCOUNT_LINKEDIN_FOUNDER}",
+      "linkedin_company": "${ZERNIO_ACCOUNT_LINKEDIN_COMPANY}",
+      "facebook": "${ZERNIO_ACCOUNT_FACEBOOK}"
     },
     "tiktok_settings": {
       "privacy_level": "PUBLIC_TO_EVERYONE",
@@ -385,6 +389,49 @@
       "domain": "utlyze.com",
       "repo_url": "https://github.com/CryptoJym/viral-video-engine",
       "ig_comment_keyword": "PIPELINE"
+    },
+    "account_defaults": {
+      "tiktok": "6a5fb568542d8bc5a695eda5",
+      "youtube": "6a1744fd2b2567671a510f33",
+      "youtube_labs": "6b01ed4d32b91e9d9cd4970b",
+      "instagram": "6b01fe7e39203c233f09ab00",
+      "threads": "6b0216b6661d9e30257cb23d",
+      "twitter": "6a9472ef77555aae01171e42",
+      "linkedin_founder": "6aa31bd3726ebfe037d620f1",
+      "linkedin": "6aa31bd3726ebfe037d620f1",
+      "linkedin_company": "6a170d822b2567671a4d80dd",
+      "facebook": "6a9476fd77555aae01183eec"
     }
+  },
+  "min_daily_posts": 5,
+  "base_video_retune": {
+    "channels": [
+      "tiktok",
+      "youtube",
+      "instagram",
+      "twitter",
+      "linkedin"
+    ],
+    "max_base_videos": 2,
+    "base_size": [
+      1080,
+      1920
+    ],
+    "base_mode": "auto",
+    "paid_generation": false,
+    "infisical_project": "new-reward",
+    "schedule_lead_minutes": 15,
+    "schedule_spacing_minutes": 45
+  },
+  "messaging": {
+    "primary_cta": "Team Builder",
+    "landing_page": "https://www.utlyze.com/",
+    "hourly_rate_usd": 465,
+    "minimum_hours": 5,
+    "monthly_range_usd": [
+      5000,
+      15000
+    ],
+    "monthly_upper_open_ended": true
   }
 }

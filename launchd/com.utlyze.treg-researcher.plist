@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <!-- Substitute absolute paths. Install on a host whose system time zone is
+         America/Denver. launchd evaluates calendar entries in the host time zone. -->
+    <key>Label</key>
+    <string>com.utlyze.treg-researcher</string>
+    <key>WorkingDirectory</key>
+    <string>__REPO_DIR__</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>__PYTHON__</string>
+        <string>-B</string>
+        <string>-m</string>
+        <string>pipeline.trends.cli</string>
+        <string>--brand</string>
+        <string>utlyze-receipts</string>
+        <string>--live</string>
+        <string>--feedback-ledger</string>
+        <string>/Users/utlyze/Projects/social-performance/state/feedback-ledger.json</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>TZ</key>
+        <string>America/Denver</string>
+    </dict>
+    <!-- Standard 1x. Each calendar event invokes one Python sweep. -->
+    <key>StartCalendarInterval</key>
+    <array>
+        <dict>
+            <key>Hour</key><integer>6</integer>
+            <key>Minute</key><integer>0</integer>
+        </dict>
+        <dict>
+            <key>Hour</key><integer>12</integer>
+            <key>Minute</key><integer>0</integer>
+        </dict>
+        <dict>
+            <key>Hour</key><integer>18</integer>
+            <key>Minute</key><integer>0</integer>
+        </dict>
+    </array>
+    <key>StandardErrorPath</key>
+    <string>__REPO_DIR__/state/treg-researcher.log</string>
+</dict>
+</plist>

@@ -1,6 +1,6 @@
 """Portable Zernio Unified Social Publishing API v1 Client.
 
-Reads credentials strictly from `ZERNIO_API_KEY` (`.env` or process environment).
+Reads credentials from the environment or the configured Infisical project.
 Features:
 - Presigned media upload (`POST /media/presign` -> PUT -> `POST /tools/validate/media`)
   with 6-day local SHA-256 deduplication cache (`state/zernio-uploads.json`).
@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from pipeline.adapters.local_cap import sha256_file
-from pipeline.config import get_state_dir, scrub_secrets, write_json_atomic
+from pipeline.config import get_secret, get_state_dir, scrub_secrets, write_json_atomic
 
 DEFAULT_BASE_URL = "https://zernio.com/api/v1"
 USER_AGENT = "viral-video-engine-zernio/0.1"
@@ -74,7 +74,10 @@ class ZernioClient:
         base_url: str | None = None,
         cache_path: Path | None = None,
     ) -> None:
-        self.api_key = (api_key or os.environ.get("ZERNIO_API_KEY", "")).strip()
+        self.api_key = (
+            (api_key or os.environ.get("ZERNIO_API_KEY", "")).strip()
+            or get_secret("FREELY_ZERNIO_API_KEY", "FREELY_ZERNIO_API_KEY", "new-reward")
+        )
         self.base_url = (base_url or os.environ.get("ZERNIO_BASE_URL") or DEFAULT_BASE_URL).rstrip("/")
         self.cache_path = cache_path or (get_state_dir() / "zernio-uploads.json")
 
@@ -209,19 +212,11 @@ class ZernioClient:
         idempotency_key: str | None = None,
     ) -> dict[str, Any]:
         """Validate and create a draft, scheduled, or live post on Zernio."""
-        body = json.loads(json.dumps(payload))
-        if mode == "now":
-            body["publishNow"] = True
-        elif mode == "schedule" and scheduled_for:
-            body["scheduledFor"] = scheduled_for
-            body["timezone"] = timezone
-        else:
-            body["isDraft"] = True
-            mode = "draft"
+        body = post_body_for_mode(payload, mode=mode, scheduled_for=scheduled_for, timezone=timezone)
 
         if validate_first:
             st_v, val = self.validate_post(body)
-            if st_v != 200 or val.get("valid") is False:
+            if st_v != 200 or val.get("valid") is not True:
                 return {
                     "ok": False,
                     "aborted": "validation_failed",
@@ -236,7 +231,7 @@ class ZernioClient:
         post_obj = data.get("post") if isinstance(data.get("post"), dict) else data
         post_id = post_obj.get("_id") or post_obj.get("id")
         return {
-            "ok": st in (200, 201),
+            "ok": st in (200, 201) and bool(post_id),
             "http_status": st,
             "mode": mode,
             "post_id": post_id,
@@ -256,13 +251,51 @@ class ZernioClient:
             "response": scrub_secrets(data),
         }
 
+    def schedule_draft(
+        self, post_id: str, *, scheduled_for: str, timezone: str, idempotency_key: str,
+    ) -> tuple[int, bool]:
+        """Promote an existing draft in place so the analytics post ID stays stable."""
+        status, data = self._request(
+            "PUT", f"/posts/{urllib.parse.quote(post_id, safe='')}",
+            body={"isDraft": False, "scheduledFor": scheduled_for, "timezone": timezone},
+            headers={"Idempotency-Key": idempotency_key},
+        )
+        post = data.get("post") or {}
+        return status, (
+            status == 200 and (post.get("_id") or post.get("id")) == post_id
+            and post.get("status") == "scheduled"
+        )
+
+
+def post_body_for_mode(
+    payload: dict[str, Any], *, mode: str = "draft",
+    scheduled_for: str | None = None, timezone: str = "America/Denver",
+) -> dict[str, Any]:
+    """Apply the same delivery flags to validation and post creation."""
+    body = json.loads(json.dumps(payload))
+    for key in ("publishNow", "scheduledFor", "timezone", "isDraft", "queuedFromProfile"):
+        body.pop(key, None)
+    if mode == "draft":
+        body["isDraft"] = True
+        for platform in body.get("platforms", []):
+            platform.pop("scheduledFor", None)
+    elif mode == "schedule" and scheduled_for:
+        body.update(isDraft=False, scheduledFor=scheduled_for, timezone=timezone)
+    elif mode == "now":
+        body["publishNow"] = True
+    else:
+        raise ValueError("Use draft, now, or schedule with a scheduled time")
+    return body
+
 
 def build_multiplatform_payload(
     *,
     brand_cfg: dict[str, Any],
     content: str,
-    video_url: str,
     targets: dict[str, str],
+    video_url: str | None = None,
+    document_url: str | None = None,
+    document_title: str | None = None,
     title: str | None = None,
     tags: list[str] | None = None,
     thumbnail_url: str | None = None,
@@ -272,22 +305,34 @@ def build_multiplatform_payload(
     flagship_youtube_url: str | None = None,
     video_duration_sec: float | None = None,
     video_size_mb: float | None = None,
+    x_reply: str | None = None,
+    threads_topic_tag: str | None = None,
+    threads_items: list[dict[str, Any]] | None = None,
+    synthetic_media: bool | None = None,
+    youtube_visibility: str | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
     """Build a Zernio `POST /posts` payload with rich per-platform `platformSpecificData`."""
     pub = brand_cfg.get("publishing") or {}
     cta = pub.get("funnel_cta") or {}
     website = str(brand_cfg.get("website") or "")
     repo_url = str(cta.get("repo_url") or brand_cfg.get("repo_url") or "")
-    made_with_ai = bool(pub.get("made_with_ai_disclosure", False))
+    made_with_ai = synthetic_media if synthetic_media is not None else bool(pub.get("made_with_ai_disclosure"))
 
     warnings: list[str] = []
     platforms_list: list[dict[str, Any]] = []
 
-    media_item: dict[str, Any] = {"type": "video", "url": video_url}
-    if thumbnail_url:
-        media_item["thumbnail"] = thumbnail_url
-    if subtitle_url:
-        media_item["subtitles"] = [{"url": subtitle_url, "language": subtitle_lang}]
+    if document_url and (video_url or any(p.lower() != "linkedin" for p, a in targets.items() if a)):
+        raise ValueError("A document requires a LinkedIn-only post with one PDF and no video")
+    media_items: list[dict[str, Any]] = []
+    if video_url:
+        media_item: dict[str, Any] = {"type": "video", "url": video_url}
+        if thumbnail_url:
+            media_item["thumbnail"] = thumbnail_url
+        if subtitle_url:
+            media_item["subtitles"] = [{"url": subtitle_url, "language": subtitle_lang}]
+        media_items.append(media_item)
+    elif document_url:
+        media_items.append({"type": "document", "url": document_url})
 
     reply_links = []
     if flagship_youtube_url:
@@ -306,10 +351,12 @@ def build_multiplatform_payload(
         psd: dict[str, Any] = {}
 
         if plat == "youtube":
-            psd["title"] = (title or content.splitlines()[0])[:100]
-            psd["visibility"] = str(pub.get("youtube_default_visibility") or "unlisted")
+            psd["title"] = (title or content.partition("\n")[0])[:100]
+            psd["visibility"] = youtube_visibility or str(pub.get("youtube_default_visibility") or "unlisted")
             psd["categoryId"] = str(pub.get("youtube_category_id") or "28")
             psd["madeForKids"] = False
+            if synthetic_media is not None:
+                psd["containsSyntheticMedia"] = synthetic_media
             if first_comment:
                 psd["firstComment"] = first_comment[:10000]
         elif plat == "tiktok":
@@ -323,10 +370,14 @@ def build_multiplatform_payload(
             }
             tt_cfg = dict(tt_defaults)
             tt_cfg.update(pub.get("tiktok_settings") or {})
+            if synthetic_media is not None:
+                tt_cfg.update(video_made_with_ai=synthetic_media, auto_add_music=False)
             psd["tiktokSettings"] = tt_cfg
         elif plat == "instagram":
             ig_cfg = pub.get("instagram_settings") or {}
             psd["shareToFeed"] = bool(ig_cfg.get("shareToFeed", True))
+            if synthetic_media is not None:
+                psd["isAiGenerated"] = synthetic_media
             if thumbnail_url:
                 psd["instagramThumbnail"] = thumbnail_url
             if first_comment:
@@ -335,8 +386,9 @@ def build_multiplatform_payload(
             entry["platform"] = "twitter"
             x_post_1 = sanitize_x_post_1(content)
             psd["threadItems"] = [
-                {"content": x_post_1, "mediaItems": [{"type": "video", "url": video_url}]},
-                {"content": reply_text[:275]},
+                {"content": x_post_1, "mediaItems": [{"type": "video", "url": video_url}]}
+                if video_url else {"content": x_post_1},
+                {"content": (x_reply or reply_text)[:275]},
             ]
             if made_with_ai:
                 psd["madeWithAi"] = True
@@ -352,9 +404,39 @@ def build_multiplatform_payload(
             bsky_post_1 = trim_bluesky_graphemes(content, 300)
             bsky_reply_1 = trim_bluesky_graphemes(reply_text, 300)
             psd["threadItems"] = [
-                {"content": bsky_post_1, "mediaItems": [{"type": "video", "url": video_url}]},
+                {"content": bsky_post_1, "mediaItems": [{"type": "video", "url": video_url}]}
+                if video_url else {"content": bsky_post_1},
                 {"content": bsky_reply_1},
             ]
+        elif plat == "linkedin":
+            settings = pub.get("linkedin_settings") or {}
+            for field in ("organizationUrn", "disableLinkPreview", "audience", "geoRestriction"):
+                if field in settings:
+                    psd[field] = settings[field]
+            if document_url:
+                psd["documentTitle"] = document_title or title or "Utlyze operations checklist"
+            comment = first_comment or settings.get("firstComment")
+            if comment:
+                psd["firstComment"] = comment
+            if not media_items:
+                for field in ("poll", "reshareUrl"):
+                    if field in settings:
+                        psd[field] = settings[field]
+        elif plat == "threads":
+            settings = pub.get("threads_settings") or {}
+            topic = threads_topic_tag or settings.get("topic_tag")
+            if topic:
+                if len(topic) > 50 or any(char in topic for char in ".&"):
+                    raise ValueError("Invalid Threads topic tag")
+                psd["topic_tag"] = topic
+            comment = first_comment or settings.get("firstComment")
+            if comment:
+                psd["firstComment"] = comment[:500]
+            items = threads_items if threads_items is not None else settings.get("threadItems")
+            if items:
+                psd["threadItems"] = items
+            if len(content) > 500 and not items:
+                raise ValueError("Threads content exceeds 500 characters")
 
         if psd:
             entry["platformSpecificData"] = psd
@@ -363,7 +445,7 @@ def build_multiplatform_payload(
     payload: dict[str, Any] = {
         "content": content,
         "platforms": platforms_list,
-        "mediaItems": [media_item],
+        "mediaItems": media_items,
     }
     if tags:
         payload["tags"] = tags[:12]
