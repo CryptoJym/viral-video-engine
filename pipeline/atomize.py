@@ -13,11 +13,70 @@ saveable cover metadata — including graceful flex/fallback when source footage
 from __future__ import annotations
 
 import datetime as dt
+import json
+import os
 import re
 from dataclasses import asdict, dataclass, field
+from pathlib import Path
 from typing import Any
 
+from pipeline.config import resolve_path
 from pipeline.transcribe_and_cut import build_silence_edl
+
+DEFAULT_LOOP_PASSES = (
+    "P0_cut_silence_redact_loudnorm",
+    "P1_hook_captions_safezones_pacing",
+    "P2_visual_polish_trend_bridge_qa",
+)
+_TREND_STOPWORDS = frozenset(
+    {
+        "about",
+        "after",
+        "again",
+        "against",
+        "being",
+        "build",
+        "could",
+        "daily",
+        "every",
+        "first",
+        "from",
+        "have",
+        "into",
+        "just",
+        "make",
+        "more",
+        "most",
+        "only",
+        "other",
+        "over",
+        "real",
+        "should",
+        "some",
+        "that",
+        "their",
+        "them",
+        "then",
+        "there",
+        "these",
+        "they",
+        "this",
+        "those",
+        "through",
+        "using",
+        "very",
+        "video",
+        "what",
+        "when",
+        "where",
+        "which",
+        "while",
+        "with",
+        "would",
+        "your",
+    }
+)
+_SHORT_DOMAIN_TOKENS = frozenset({"ai", "llm", "mcp", "api", "cli", "gpu", "rag", "roi", "mac", "app", "cap", "bot"})
 
 _NUMBER_RE = re.compile(r"(?:\$\d[\d,.]*|\b\d+(?:\.\d+)?\s*(?:x|%|k|m|b|hrs?|hours?|mins?|min|days?|macs?|steps?|kids?|times?)\b|\b\d{2,}\b)", re.I)
 _CLAIM_TERMS = (
@@ -117,9 +176,218 @@ class DailyClipManifest:
     hashtags: list[str] = field(default_factory=list)
     transcript_excerpt: str = ""
     click_cues_in_window: list[dict[str, Any]] = field(default_factory=list)
+    trend_bridge: dict[str, Any] | None = None
+    roi_metadata: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
+
+
+def _slugify_tag(raw: str) -> str:
+    cleaned = re.sub(r"[^a-z0-9]+", "-", (raw or "").strip().lower()).strip("-")
+    return cleaned[:48]
+
+
+def _extract_tokens(text: str) -> set[str]:
+    tokens: set[str] = set()
+    for tok in re.findall(r"[a-z0-9][a-z0-9_-]*", (text or "").lower()):
+        if tok in _TREND_STOPWORDS:
+            continue
+        if len(tok) >= 4 or tok in _SHORT_DOMAIN_TOKENS:
+            tokens.add(tok)
+    return tokens
+
+
+def load_trend_brief(path_or_env: str | Path | None = None) -> dict[str, Any]:
+    """Load optional Loop-3 daily trend-bridge JSON (`TREND_BRIEF_JSON` env var).
+
+    Gracefully returns `loaded=False` when absent or unreadable; never blocks production.
+    """
+    raw_ref = str(path_or_env or os.environ.get("TREND_BRIEF_JSON", "")).strip()
+    if not raw_ref:
+        return {"loaded": False, "path": None, "trend_count": 0, "trends": []}
+
+    brief_path = resolve_path(raw_ref)
+    if not brief_path.is_file():
+        return {"loaded": False, "path": str(brief_path), "reason": "file_not_found", "trend_count": 0, "trends": []}
+
+    try:
+        payload = json.loads(brief_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        return {
+            "loaded": False,
+            "path": str(brief_path),
+            "reason": f"invalid_json:{type(exc).__name__}",
+            "trend_count": 0,
+            "trends": [],
+        }
+
+    raw_items: list[Any] = []
+    if isinstance(payload, list):
+        raw_items = payload
+    elif isinstance(payload, dict):
+        for key in ("trends", "bridges", "topics", "items", "angles"):
+            val = payload.get(key)
+            if isinstance(val, list) and val:
+                raw_items = val
+                break
+
+    normalized: list[dict[str, Any]] = []
+    for item in raw_items:
+        if not isinstance(item, dict):
+            continue
+        topic = str(item.get("topic") or item.get("title") or item.get("name") or item.get("headline") or "").strip()
+        tag = _slugify_tag(
+            str(item.get("trend_tag") or item.get("tag") or item.get("slug") or item.get("id") or topic)
+        )
+        if not topic and not tag:
+            continue
+        kw_raw = item.get("keywords") or item.get("terms") or item.get("tags") or []
+        if isinstance(kw_raw, str):
+            keywords = [k.strip().lower() for k in kw_raw.split(",") if k.strip()]
+        elif isinstance(kw_raw, list):
+            keywords = [str(k).strip().lower() for k in kw_raw if str(k).strip()]
+        else:
+            keywords = []
+        framing = str(
+            item.get("framing_angle")
+            or item.get("bridge_angle")
+            or item.get("authentic_angle")
+            or item.get("hook_bridge")
+            or item.get("angle")
+            or item.get("summary")
+            or ""
+        ).strip()
+        try:
+            score = float(item.get("relevance_score") or item.get("velocity_score") or item.get("score") or 0.0)
+        except (TypeError, ValueError):
+            score = 0.0
+        source = str(item.get("source") or (",".join(item.get("sources") or []) if isinstance(item.get("sources"), list) else "") or "trend_radar")
+        normalized.append(
+            {
+                "trend_tag": tag or _slugify_tag(topic),
+                "topic": topic or tag,
+                "keywords": keywords,
+                "framing_angle": framing,
+                "score": round(score, 2),
+                "source": source,
+            }
+        )
+
+    return {
+        "loaded": True,
+        "path": str(brief_path),
+        "generated_at": payload.get("generated_at") if isinstance(payload, dict) else None,
+        "trend_count": len(normalized),
+        "trends": normalized,
+    }
+
+
+def match_authentic_trend_bridge(
+    excerpt: str,
+    headline: str,
+    trends: list[dict[str, Any]],
+) -> dict[str, Any] | None:
+    """Attach an authentic trend-bridge suggestion ONLY when clip content genuinely overlaps."""
+    if not trends:
+        return None
+    clip_text = f"{headline} {excerpt}".lower()
+    clip_tokens = _extract_tokens(clip_text)
+    if not clip_tokens:
+        return None
+
+    best_match: dict[str, Any] | None = None
+    best_rank = 0.0
+    for trend in trends:
+        kw_list = [str(k).lower() for k in (trend.get("keywords") or []) if str(k).strip()]
+        topic_tokens = _extract_tokens(str(trend.get("topic") or ""))
+        phrase_hits = [kw for kw in kw_list if " " in kw and kw in clip_text]
+        kw_tokens = set()
+        for kw in kw_list:
+            kw_tokens.update(_extract_tokens(kw))
+        overlap = sorted((kw_tokens | topic_tokens) & clip_tokens)
+        matched = sorted(set(phrase_hits) | set(overlap))
+        # Require genuine topical overlap (phrase match OR >=2 distinct tokens OR 1 strong non-generic keyword)
+        if not phrase_hits and len(overlap) < 2:
+            if not (len(overlap) == 1 and overlap[0] in kw_tokens and overlap[0] != "ai"):
+                continue
+        rank = len(phrase_hits) * 2.5 + len(overlap) * 1.4 + min(2.0, float(trend.get("score") or 0.0) / 50.0)
+        if rank > best_rank:
+            best_rank = rank
+            topic_str = str(trend.get("topic") or trend.get("trend_tag") or "")
+            angle = str(trend.get("framing_angle") or "").strip()
+            if not angle:
+                angle = f"Bridge authentically to rising discussion around '{topic_str}' using your actual measured proof — keep original wording intact."
+            best_match = {
+                "trend_tag": str(trend.get("trend_tag") or _slugify_tag(topic_str)),
+                "matched_topic": topic_str,
+                "framing_suggestion": angle,
+                "matched_keywords": matched[:6],
+                "source": str(trend.get("source") or "trend_radar"),
+                "velocity_score": float(trend.get("score") or 0.0),
+                "authenticity_guard": "suggest_only_preserve_original_message",
+            }
+    return best_match
+
+
+def resolve_edit_passes(brand_cfg: dict[str, Any], loop_count: int | None = None) -> tuple[int, list[str]]:
+    """Clamp loop count to 1|2|3 and return the exact ordered edit passes applied."""
+    ql = brand_cfg.get("quality_loops") or {}
+    default_loops = int(ql.get("default_loop_count") or 3)
+    max_loops = min(3, max(1, int(ql.get("max_loops") or 3)))
+    chosen = int(loop_count) if loop_count is not None else default_loops
+    clamped = max(1, min(max_loops, chosen))
+    configured_passes = [str(p) for p in (ql.get("passes") or DEFAULT_LOOP_PASSES) if str(p).strip()]
+    while len(configured_passes) < 3:
+        configured_passes.append(DEFAULT_LOOP_PASSES[len(configured_passes)])
+    return clamped, configured_passes[:clamped]
+
+
+def _classify_hook_type(fmt_id: str, breakdown: dict[str, float], excerpt: str, click_cues_count: int) -> str:
+    if fmt_id == "MYTH":
+        return "contrarian_myth"
+    if fmt_id == "PROOF" or float(breakdown.get("number") or 0.0) >= 1.35:
+        return "proof_number"
+    if click_cues_count > 0:
+        return "screen_demo_click"
+    if "?" in excerpt:
+        return "curiosity_question"
+    if fmt_id == "HOW":
+        return "tactical_howto"
+    if fmt_id == "FRAME":
+        return "framework_grid"
+    if fmt_id == "LESSON":
+        return "builder_lesson"
+    return "direct_claim"
+
+
+def _compute_craft_score(
+    *,
+    hook_score: float,
+    first_word_sec: float,
+    edl: dict[str, Any],
+    brand_cfg: dict[str, Any],
+    loop_count: int,
+    click_cues_count: int,
+) -> float:
+    """Compute a deterministic 0..10 video-craft score independent of topic virality."""
+    # Hook craft contribution (0..4.5)
+    hook_pts = min(4.5, (max(0.0, hook_score) / 10.0) * 4.5)
+    # Fast spoken entry <= 0.2s (0..1.5)
+    entry_pts = 1.5 if first_word_sec <= 0.2 else 0.75
+    # Silence compression & pacing (0..1.5)
+    trim_sec = float(edl.get("trimmed_silence_sec") or 0.0)
+    pacing_pts = 1.5 if (edl.get("segments") or []) else 0.75
+    if trim_sec > 0.2:
+        pacing_pts = min(1.5, pacing_pts + 0.25)
+    # Audio + privacy standards (0..1.0)
+    audio = brand_cfg.get("audio") or {}
+    std_pts = 0.5 if float(audio.get("target_lufs", -14.0)) == -14.0 and not audio.get("background_music", False) else 0.25
+    if click_cues_count > 0 or (brand_cfg.get("theme") or {}).get("motion", {}).get("frame_0_motion_required"):
+        std_pts += 0.5
+    # Refinement loop passes applied (1 -> 0.5, 2 -> 1.0, 3 -> 1.5)
+    loop_pts = round(0.5 * max(1, min(3, loop_count)), 2)
+    return round(min(10.0, hook_pts + entry_pts + pacing_pts + std_pts + loop_pts), 2)
 
 
 def _clean_headline(text: str, max_words: int = 7) -> str:
@@ -239,8 +507,16 @@ def atomize_into_daily_five(
     mined_comments: list[dict[str, str]] | None = None,
     flagship_youtube_url: str | None = None,
     series_start_number: int = 1,
+    trend_brief: dict[str, Any] | None = None,
+    source_origin: str = "local_inbox",
+    loop_count: int | None = None,
+    target_channels: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     """Slice 1 raw recording into 5 daily short-form manifests with graceful short-source fallback."""
+    resolved_loops, edit_passes = resolve_edit_passes(brand_cfg, loop_count)
+    trends_list = list((trend_brief or {}).get("trends") or [])
+    channels_list = [str(c) for c in (target_channels or []) if str(c).strip()]
+    primary_channel = channels_list[0] if len(channels_list) == 1 else (",".join(channels_list) if channels_list else "multi_channel")
     words = list(transcript.get("words") or [])
     total_dur = float(transcript.get("duration_sec") or (words[-1]["end"] if words else 45.0))
     target_count = int(brand_cfg.get("daily_target_count") or 5)
@@ -387,6 +663,27 @@ def atomize_into_daily_five(
             else "Wait until the end and tell me what you would do."
         )
 
+        trend_bridge = match_authentic_trend_bridge(best["excerpt"], headline, trends_list)
+        hook_type = _classify_hook_type(fmt_id, best["breakdown"], best["excerpt"], len(cues_in))
+        craft_score = _compute_craft_score(
+            hook_score=best["score"],
+            first_word_sec=first_word_offset,
+            edl=edl,
+            brand_cfg=brand_cfg,
+            loop_count=resolved_loops,
+            click_cues_count=len(cues_in),
+        )
+        roi_metadata = {
+            "loop_count": resolved_loops,
+            "edit_passes_applied": list(edit_passes),
+            "hook_type": hook_type,
+            "craft_score": craft_score,
+            "trend_tag": trend_bridge["trend_tag"] if trend_bridge else None,
+            "source_origin": source_origin,
+            "target_channel": primary_channel,
+            "target_channels": channels_list,
+        }
+
         series_num = f"#{series_start_number + idx:03d}"
         manifest = DailyClipManifest(
             slot_index=idx + 1,
@@ -425,6 +722,8 @@ def atomize_into_daily_five(
             hashtags=hashtags[:4],
             transcript_excerpt=best["excerpt"][:280],
             click_cues_in_window=cues_in[:12],
+            trend_bridge=trend_bridge,
+            roi_metadata=roi_metadata,
         )
         manifests.append(manifest)
 

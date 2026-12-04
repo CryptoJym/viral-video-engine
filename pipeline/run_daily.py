@@ -25,9 +25,20 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
+from pipeline.adapters.apple_photos import (  # noqa: E402
+    check_apple_photos_status,
+    export_photos_asset,
+    mark_asset_audited,
+    scan_apple_photos,
+)
 from pipeline.adapters.cloud_sync import ProcessedLedger, mine_apify_comments, sync_cloud_sources  # noqa: E402
 from pipeline.adapters.local_cap import concat_cap_segments, ffprobe_media, scan_local_and_cap  # noqa: E402
-from pipeline.atomize import atomize_into_daily_five, build_scheduled_iso_times  # noqa: E402
+from pipeline.atomize import (  # noqa: E402
+    atomize_into_daily_five,
+    build_scheduled_iso_times,
+    load_trend_brief,
+    resolve_edit_passes,
+)
 from pipeline.broll.router import check_broll_providers, route_broll  # noqa: E402
 from pipeline.config import (  # noqa: E402
     get_runs_dir,
@@ -86,14 +97,18 @@ def run_doctor(brand_id: str | None = None) -> int:
         "remotion_local": _remotion_version() if remotion_local.exists() else None,
         "tsc_local": _cmd_version([str(tsc_local), "--version"]) if tsc_local.exists() else None,
         "rclone": _cmd_version(["rclone", "--version"]),
+        "uv": _cmd_version(["uv", "--version"]),
     }
 
     brands = list_brands()
     brand_checks: dict[str, Any] = {}
     targets = [brand_id] if brand_id else brands
+    first_brand_cfg: dict[str, Any] | None = None
     for b in targets:
         try:
             cfg = load_brand_config(b)
+            if first_brand_cfg is None or b == "utlyze-receipts":
+                first_brand_cfg = cfg
             hf_tpl = resolve_path(cfg.get("hyperframes_template") or "")
             brand_checks[b] = {
                 "ok": True,
@@ -102,16 +117,20 @@ def run_doctor(brand_id: str | None = None) -> int:
                 "broll_mode": (cfg.get("broll") or {}).get("mode"),
                 "privacy_mandatory": bool((cfg.get("privacy_redaction") or {}).get("mandatory")),
                 "hyperframes_template_exists": (hf_tpl / "index.html").is_file(),
+                "apple_photos_enabled": bool(((cfg.get("ingest") or {}).get("apple_photos") or {}).get("enabled", False)),
             }
         except Exception as exc:
             brand_checks[b] = {"ok": False, "error": str(exc)}
 
     zernio = ZernioClient()
     bsky = BlueskyAtprotoPublisher()
+    trend_brief_path = os.environ.get("TREND_BRIEF_JSON", "").strip()
     providers = {
         "zernio_api_key_set": zernio.is_configured(),
         "bluesky_atproto_configured": bsky.is_configured(),
         "apify_token_set": bool(os.environ.get("APIFY_TOKEN", "").strip()),
+        "trend_brief_json_configured": bool(trend_brief_path),
+        "apple_photos": check_apple_photos_status(first_brand_cfg),
         "transcribe": detect_available_transcribe_backends(),
         "broll": check_broll_providers(),
     }
@@ -191,19 +210,25 @@ def run_pipeline(args: argparse.Namespace) -> int:
 
     ledger = ProcessedLedger()
 
-    # 1. Cloud & Local/Cap Ingest (includes cloud-synced staging subfolders)
+    # 1. Multi-Source Ingest: Cloud + Apple Photos + Cap Raw Bundles + ~/Downloads
     cloud_report = sync_cloud_sources(brand_cfg, staging_dir, dry_run=args.dry_run)
+    photos_scan = scan_apple_photos(brand_cfg, ledger=ledger, dry_run=args.dry_run)
     local_scan = scan_local_and_cap(
         brand_cfg,
         extra_dirs=[staging_dir / "gdrive", staging_dir / "dropbox"],
         probe=not args.dry_run,
     )
+    trend_brief = load_trend_brief(getattr(args, "trend_brief", "") or None)
 
+    photos_export_report: dict[str, Any] | None = None
+    photos_audit_transition: dict[str, Any] | None = None
     selected_asset: dict[str, Any] | None = None
+
     if args.input:
         in_path = resolve_path(args.input)
         selected_asset = {
             "source_kind": "explicit_input",
+            "source_origin": "explicit_input",
             "name": in_path.stem,
             "root_path": str(in_path.parent),
             "primary_video": str(in_path),
@@ -211,11 +236,63 @@ def run_pipeline(args: argparse.Namespace) -> int:
             "click_cues": [],
         }
     else:
-        for asset in local_scan.get("assets") or []:
+        prefer_cap = bool((brand_cfg.get("ingest") or {}).get("prefer_raw_cap_tracks", False))
+        merged_candidates: list[dict[str, Any]] = []
+        merged_candidates.extend(photos_scan.get("assets") or [])
+        merged_candidates.extend(local_scan.get("assets") or [])
+
+        def _candidate_rank(item: dict[str, Any]) -> tuple[int, float]:
+            kind = str(item.get("source_kind") or "")
+            if kind == "apple_photos" and item.get("in_intake_album"):
+                tier = 0
+            elif kind == "cap_bundle" and prefer_cap:
+                tier = 1
+            elif kind == "apple_photos":
+                tier = 1
+            else:
+                tier = 2
+            return (tier, -float(item.get("mtime") or 0.0))
+
+        merged_candidates.sort(key=_candidate_rank)
+
+        for asset in merged_candidates:
             sha = str(asset.get("sha256") or "")
-            if args.dry_run or not sha or not ledger.has_sha(sha, brand_id=brand_id):
-                selected_asset = asset
+            ap_uuid = str(asset.get("apple_photos_uuid") or "")
+            if not args.dry_run and ledger.has_asset(sha256_hex=sha, apple_photos_uuid=ap_uuid, brand_id=brand_id):
+                continue
+
+            if asset.get("source_kind") == "apple_photos":
+                if args.dry_run:
+                    photos_export_report = export_photos_asset(
+                        asset,
+                        staging_dir / "apple_photos",
+                        brand_cfg,
+                        dry_run=True,
+                        probe=False,
+                    )
+                    selected_asset = asset
+                    break
+                export_res = export_photos_asset(
+                    asset,
+                    staging_dir / "apple_photos",
+                    brand_cfg,
+                    dry_run=False,
+                    probe=True,
+                )
+                photos_export_report = {k: v for k, v in export_res.items() if k != "asset"}
+                if not export_res.get("ok") or not isinstance(export_res.get("asset"), dict):
+                    continue
+                exported_asset = export_res["asset"]
+                exported_sha = str(exported_asset.get("sha256") or "")
+                if exported_sha and ledger.has_sha(exported_sha, brand_id=brand_id):
+                    # Duplicate content already processed via another source (e.g. Downloads); mark audited and advance
+                    photos_audit_transition = mark_asset_audited(ap_uuid, brand_cfg, dry_run=False)
+                    continue
+                selected_asset = exported_asset
                 break
+
+            selected_asset = asset
+            break
 
     # 2. Transcription + Mistake Filter
     if selected_asset and not args.dry_run:
@@ -263,7 +340,14 @@ def run_pipeline(args: argparse.Namespace) -> int:
         )
         flagship_url = flagship_manifest.get("canonical_youtube_url")
 
-    # 5. Comment-Miner (Apify) + 1-to-5 Daily Short-Form Atomization
+    # 5. Comment-Miner + Trend-Bridge + 1-to-5 Daily Short-Form Atomization with Loop-ROI Metadata
+    pub_cfg = brand_cfg.get("publishing") or {}
+    raw_accounts = pub_cfg.get("accounts") or {}
+    active_targets = {k: str(v).strip() for k, v in raw_accounts.items() if str(v or "").strip()}
+    target_channels_for_roi = list(active_targets.keys()) or list(raw_accounts.keys())
+    source_origin = str((selected_asset or {}).get("source_origin") or "local_inbox")
+    resolved_loops, edit_passes_applied = resolve_edit_passes(brand_cfg, getattr(args, "loops", None))
+
     mined_comments = mine_apify_comments(brand_cfg, dry_run=args.dry_run)
     click_cues = list((selected_asset or {}).get("click_cues") or [])
     daily_clips = atomize_into_daily_five(
@@ -272,6 +356,10 @@ def run_pipeline(args: argparse.Namespace) -> int:
         click_cues=click_cues,
         mined_comments=mined_comments,
         flagship_youtube_url=flagship_url,
+        trend_brief=trend_brief,
+        source_origin=source_origin,
+        loop_count=resolved_loops,
+        target_channels=target_channels_for_roi,
     )
 
     # 6. B-Roll Plan per clip (enforces `none` for Camille!)
@@ -343,9 +431,6 @@ def run_pipeline(args: argparse.Namespace) -> int:
             rendered_clips.append({"slot_index": clip["slot_index"], "redacted_source": bool(redaction_exec.get("applied")), **cut_res})
 
     # 8. Publishing Payloads (Zernio + optional direct Bluesky ATProto)
-    pub_cfg = brand_cfg.get("publishing") or {}
-    raw_accounts = pub_cfg.get("accounts") or {}
-    active_targets = {k: str(v).strip() for k, v in raw_accounts.items() if str(v or "").strip()}
     schedule_iso = build_scheduled_iso_times((brand_cfg.get("schedule") or {}).get("slots_local_time") or [])
     timezone_name = str(brand_cfg.get("timezone") or os.environ.get("ZERNIO_TIMEZONE") or "America/Denver")
 
@@ -391,11 +476,20 @@ def run_pipeline(args: argparse.Namespace) -> int:
                 flagship_title=clip["hook"]["onscreen_headline"],
             )
 
+        clip_roi = dict(clip.get("roi_metadata") or {})
+        resolved_target_list = list(active_targets.keys()) or list(preview_targets.keys())
+        clip_roi["target_channels"] = resolved_target_list
+        clip_roi["target_channel"] = (
+            resolved_target_list[0] if len(resolved_target_list) == 1 else ",".join(resolved_target_list)
+        )
+
         action_result: dict[str, Any] = {
             "slot_index": clip["slot_index"],
             "scheduled_for": sched_at,
             "mode": mode,
             "warnings": warnings,
+            "roi_metadata": clip_roi,
+            "trend_bridge": clip.get("trend_bridge"),
             "zernio_payload_preview": scrub_secrets(payload),
             "bluesky_atproto_plan": bsky_plan,
         }
@@ -418,20 +512,54 @@ def run_pipeline(args: argparse.Namespace) -> int:
                 scheduled_for=sched_at if mode == "schedule" else None,
                 timezone=timezone_name,
             )
-            action_result["zernio_result"] = res
+            action_result["zernio_result"] = {**res, "roi_metadata": clip_roi}
             action_result["warnings"] = live_warnings
             if res.get("post_id"):
                 published_zernio_ids.append(str(res["post_id"]))
 
         publish_plans.append(action_result)
 
-    if not args.dry_run and selected_asset and selected_asset.get("sha256"):
-        ledger.record(
-            str(selected_asset["sha256"]),
-            brand_id=brand_id,
-            source_uri=str(selected_asset.get("primary_video") or ""),
-            run_id=run_id,
-        )
+    if not args.dry_run and selected_asset:
+        ap_uuid = str(selected_asset.get("apple_photos_uuid") or "")
+        sha_val = str(selected_asset.get("sha256") or "")
+        if sha_val or ap_uuid:
+            ledger.record(
+                sha_val,
+                brand_id=brand_id,
+                source_uri=str(selected_asset.get("primary_video") or ""),
+                run_id=run_id,
+                apple_photos_uuid=ap_uuid or None,
+                source_origin=source_origin,
+            )
+        if selected_asset.get("source_kind") == "apple_photos" and ap_uuid:
+            photos_audit_transition = mark_asset_audited(ap_uuid, brand_cfg, dry_run=False)
+    elif args.dry_run and selected_asset and selected_asset.get("source_kind") == "apple_photos":
+        ap_uuid = str(selected_asset.get("apple_photos_uuid") or "")
+        if ap_uuid:
+            photos_audit_transition = mark_asset_audited(ap_uuid, brand_cfg, dry_run=True)
+
+    craft_scores = [
+        float((c.get("roi_metadata") or {}).get("craft_score") or 0.0)
+        for c in daily_clips
+    ]
+    matched_trend_tags = sorted(
+        {
+            str((c.get("roi_metadata") or {}).get("trend_tag"))
+            for c in daily_clips
+            if (c.get("roi_metadata") or {}).get("trend_tag")
+        }
+    )
+    roi_summary = {
+        "loop_count": resolved_loops,
+        "edit_passes_applied": edit_passes_applied,
+        "source_origin": source_origin,
+        "avg_craft_score": round(sum(craft_scores) / len(craft_scores), 2) if craft_scores else 0.0,
+        "hook_types": [(c.get("roi_metadata") or {}).get("hook_type") for c in daily_clips],
+        "trend_brief_loaded": bool(trend_brief.get("loaded")),
+        "trend_brief_count": int(trend_brief.get("trend_count") or 0),
+        "matched_trend_tags": matched_trend_tags,
+        "target_channels": target_channels_for_roi,
+    }
 
     receipt = {
         "ok": True,
@@ -443,10 +571,32 @@ def run_pipeline(args: argparse.Namespace) -> int:
         "run_dir": str(run_dir),
         "ingest": {
             "cloud": cloud_report,
+            "apple_photos": {
+                "enabled": photos_scan.get("enabled"),
+                "available": photos_scan.get("available"),
+                "intake_album": photos_scan.get("intake_album"),
+                "audited_album": photos_scan.get("audited_album"),
+                "intake_album_exists": photos_scan.get("intake_album_exists"),
+                "audited_album_exists": photos_scan.get("audited_album_exists"),
+                "lookback_days": photos_scan.get("lookback_days"),
+                "total_non_trashed_videos": photos_scan.get("total_non_trashed_videos"),
+                "found": photos_scan.get("count", 0),
+                "skipped": photos_scan.get("skipped") or [],
+                "intake_album_sync": photos_scan.get("intake_album_sync"),
+                "export_report": photos_export_report,
+                "audit_transition": photos_audit_transition,
+            },
             "local_and_cap_found": local_scan.get("count", 0),
             "local_and_cap_skipped": local_scan.get("skipped") or [],
             "selected_asset": scrub_secrets(selected_asset),
         },
+        "trend_brief": {
+            "loaded": bool(trend_brief.get("loaded")),
+            "trend_count": int(trend_brief.get("trend_count") or 0),
+            "generated_at": trend_brief.get("generated_at"),
+            "matched_trend_tags": matched_trend_tags,
+        },
+        "roi_summary": roi_summary,
         "transcript": {
             "backend": transcript.get("backend"),
             "duration_sec": transcript.get("duration_sec"),
@@ -472,6 +622,14 @@ def run_pipeline(args: argparse.Namespace) -> int:
         "run_id": run_id,
         "brand_id": brand_id,
         "mode": mode,
+        "selected_source_origin": source_origin,
+        "apple_photos_found": photos_scan.get("count", 0),
+        "local_and_cap_found": local_scan.get("count", 0),
+        "local_and_cap_skipped_count": len(local_scan.get("skipped") or []),
+        "loop_count": resolved_loops,
+        "avg_craft_score": roi_summary["avg_craft_score"],
+        "trend_brief_loaded": roi_summary["trend_brief_loaded"],
+        "matched_trend_tags": matched_trend_tags,
         "daily_clips_count": len(daily_clips),
         "formats": [f"{c['slot_index']}:{c['format_id']}@{c['slot_local_time']}({c['duration_sec']}s)" for c in daily_clips],
         "privacy_passed": privacy.passed,
@@ -498,6 +656,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--schedule", action="store_true", help="Schedule posts to configured Zernio time slots")
     parser.add_argument("--flagship-youtube", action="store_true", help="Build 16:9 flagship YouTube hub before slicing shorts")
     parser.add_argument("--input", default="", help="Optional explicit local video file or .cap bundle path")
+    parser.add_argument("--loops", type=int, choices=[1, 2, 3], default=None, help="Refinement loop tier (1|2|3) recorded in ROI metadata")
+    parser.add_argument("--trend-brief", default="", help="Optional path to daily trend-bridge JSON (overrides TREND_BRIEF_JSON)")
     parser.add_argument("--undo", default="", metavar="RUN_ID", help="One-step rollback for a prior run ID")
     return parser
 

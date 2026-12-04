@@ -1,1 +1,1 @@
-"""Media ingest adapters (local folders, Cap .cap bundles, Google Drive, Dropbox)."""
+"""Media ingest adapters (Apple Photos, local folders, Cap .cap bundles, Google Drive, Dropbox)."""

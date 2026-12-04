@@ -13,15 +13,28 @@
   "remotion_composition": "UtlyzeReceiptsShort",
   "youtube_cover_composition": "YoutubeFlagshipCover",
   "schedule": {
-    "daily_run_hour": 12,
+    "daily_run_hour": 9,
     "daily_run_minute": 0,
+    "run_times_local": [
+      "09:00",
+      "16:00"
+    ],
     "publish_mode": "draft",
     "slots_local_time": [
+      "09:30",
       "12:30",
-      "14:30",
       "16:30",
       "18:30",
       "20:30"
+    ]
+  },
+  "quality_loops": {
+    "default_loop_count": 3,
+    "max_loops": 3,
+    "passes": [
+      "P0_cut_silence_redact_loudnorm",
+      "P1_hook_captions_safezones_pacing",
+      "P2_visual_polish_trend_bridge_qa"
     ]
   },
   "ingest": {
@@ -31,6 +44,21 @@
     ],
     "cap_recordings_dir": "~/Library/Application Support/so.cap.desktop/recordings",
     "prefer_raw_cap_tracks": true,
+    "apple_photos": {
+      "enabled": true,
+      "library_path": "~/Pictures/Photos Library.photoslibrary",
+      "intake_album": "Recent Recordings",
+      "audited_album": "Already Audited Recordings",
+      "lookback_days": 7,
+      "min_duration_sec": 5.0,
+      "exclude_albums": [
+        "Family",
+        "Private",
+        "Personal"
+      ],
+      "auto_add_discovered_to_intake": true,
+      "prefer_osxphotos": true
+    },
     "google_drive_remotes_env": "GDRIVE_RCLONE_REMOTES",
     "google_drive_remotes": [],
     "dropbox_remote": "",

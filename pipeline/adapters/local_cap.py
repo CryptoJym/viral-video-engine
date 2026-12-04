@@ -63,6 +63,7 @@ class IngestAsset:
     name: str
     root_path: str
     primary_video: str
+    source_origin: str = "local_inbox"  # "apple_photos" | "cap_raw" | "downloads" | "cloud_sync" | "local_inbox"
     camera_video: str | None = None
     mic_audio: str | None = None
     sha256: str = ""
@@ -348,6 +349,7 @@ def parse_cap_bundle(bundle_dir: Path, *, probe: bool = True) -> tuple[IngestAss
 
     asset = IngestAsset(
         source_kind="cap_bundle",
+        source_origin="cap_raw",
         name=str(meta.get("pretty_name") or bundle_dir.stem),
         root_path=str(bundle_dir),
         primary_video=str(primary_path),
@@ -471,12 +473,18 @@ def scan_local_and_cap(
 
     # 2. Cloud staging directories + local inbox / Downloads directories (supports nested subfolders)
     dir_entries: list[tuple[str | Path, bool]] = [(d, True) for d in (extra_dirs or []) if d]
+    env_downloads = os.environ.get("LOCAL_DOWNLOADS_DIR")
+    if env_downloads:
+        dir_entries.append((env_downloads, False))
     for raw_d in ingest.get("local_dirs") or []:
         if raw_d:
             dir_entries.append((raw_d, False))
     env_inbox = os.environ.get("LOCAL_INBOX_DIR")
     if env_inbox:
         dir_entries.append((env_inbox, False))
+
+    downloads_home = (Path.home() / "Downloads").resolve()
+    env_downloads_resolved = resolve_path(env_downloads) if env_downloads else None
 
     seen_dirs: set[Path] = set()
     seen_files: set[Path] = set()
@@ -485,6 +493,12 @@ def scan_local_and_cap(
         if folder in seen_dirs or not folder.is_dir():
             continue
         seen_dirs.add(folder)
+        is_downloads_dir = (
+            folder == downloads_home
+            or (env_downloads_resolved is not None and folder == env_downloads_resolved)
+            or folder.name.lower() == "downloads"
+        )
+        origin_tag = "cloud_sync" if is_cloud_staged else ("downloads" if is_downloads_dir else "local_inbox")
         candidates = _iter_video_files(folder, skip_patterns)
         for file_path in candidates:
             resolved_file = file_path.resolve()
@@ -501,6 +515,7 @@ def scan_local_and_cap(
             assets.append(
                 IngestAsset(
                     source_kind="local_video",
+                    source_origin=origin_tag,
                     name=file_path.stem,
                     root_path=str(folder),
                     primary_video=str(file_path),
@@ -511,7 +526,7 @@ def scan_local_and_cap(
                     width=probe_info.get("width"),
                     height=probe_info.get("height"),
                     fps=probe_info.get("fps"),
-                    notes=["cloud_staged"] if is_cloud_staged else [],
+                    notes=["cloud_staged"] if is_cloud_staged else ([origin_tag] if is_downloads_dir else []),
                 )
             )
             if len(assets) >= max_items:

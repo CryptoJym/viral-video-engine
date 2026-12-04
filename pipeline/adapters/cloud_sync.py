@@ -50,6 +50,32 @@ class ProcessedLedger:
             return False
         return True
 
+    def has_uuid(self, apple_photos_uuid: str, *, brand_id: str | None = None) -> bool:
+        target = (apple_photos_uuid or "").strip()
+        if not target:
+            return False
+        for entry in (self._data.get("entries") or {}).values():
+            if not isinstance(entry, dict):
+                continue
+            if brand_id and entry.get("brand_id") and entry.get("brand_id") != brand_id:
+                continue
+            if entry.get("apple_photos_uuid") == target or entry.get("remote_id") == target:
+                return True
+        return False
+
+    def has_asset(
+        self,
+        *,
+        sha256_hex: str = "",
+        apple_photos_uuid: str = "",
+        brand_id: str | None = None,
+    ) -> bool:
+        if apple_photos_uuid and self.has_uuid(apple_photos_uuid, brand_id=brand_id):
+            return True
+        if sha256_hex and self.has_sha(sha256_hex, brand_id=brand_id):
+            return True
+        return False
+
     def record(
         self,
         sha256_hex: str,
@@ -58,11 +84,18 @@ class ProcessedLedger:
         source_uri: str,
         run_id: str,
         remote_id: str | None = None,
+        apple_photos_uuid: str | None = None,
+        source_origin: str | None = None,
     ) -> None:
-        self._data["entries"][sha256_hex] = {
+        key = sha256_hex or (f"apple-photos-uuid:{apple_photos_uuid}" if apple_photos_uuid else "")
+        if not key:
+            return
+        self._data["entries"][key] = {
             "brand_id": brand_id,
             "source_uri": source_uri,
-            "remote_id": remote_id,
+            "remote_id": remote_id or apple_photos_uuid,
+            "apple_photos_uuid": apple_photos_uuid,
+            "source_origin": source_origin,
             "run_id": run_id,
             "processed_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
         }
