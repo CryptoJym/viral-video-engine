@@ -120,21 +120,54 @@ def _video_url(job: dict) -> str:
     if isinstance(url, list):
         url = next(iter(url), None)
     if not url:
-        urls = job.get("urls") or []
-        url = next((item for item in urls if isinstance(item, str)
-                    and urlparse(item).path.lower().endswith(".mp4")), None)
-        if url is None and len(urls) == 1:
-            url = urls[0]
+        candidates: list[str] = []
+        for item in job.get("urls") or []:
+            if isinstance(item, str):
+                candidates.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("url"), str):
+                candidates.append(item["url"])
+        for bucket in ("files", "outputs", "assets"):
+            for item in job.get(bucket) or []:
+                if isinstance(item, str):
+                    candidates.append(item)
+                elif isinstance(item, dict):
+                    u = item.get("url") or item.get("asset_url") or item.get("download_url")
+                    if isinstance(u, str):
+                        candidates.append(u)
+        url = next((item for item in candidates
+                    if urlparse(item).path.lower().endswith(".mp4")), None)
+        if url is None and len(candidates) == 1:
+            url = candidates[0]
     return _https(url)
 
 
 def _download(job: dict, output: Path) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
+    url = _video_url(job)
     with tempfile.TemporaryDirectory(prefix=".sunra-", dir=output.parent) as folder:
         staged = Path(folder) / "render.mp4"
         try:
-            with urlopen(_video_url(job), timeout=120) as response, staged.open("wb") as file:
+            with urlopen(url, timeout=120) as response, staged.open("wb") as file:
                 shutil.copyfileobj(response, file)
+        except (OSError, ValueError):
+            # Retry with explicit User-Agent, then fall back to signed-in sunra CLI downloader.
+            try:
+                req = Request(url, headers={"User-Agent": "utlyze-video-engine/1.0"})
+                with urlopen(req, timeout=120) as response, staged.open("wb") as file:
+                    shutil.copyfileobj(response, file)
+            except (OSError, ValueError):
+                cli = shutil.which(os.environ.get("SUNRA_CLI_BIN", "sunra"))
+                if not cli:
+                    raise SunraError("Sunra output could not be downloaded as video") from None
+                try:
+                    subprocess.run([cli, "download", url], cwd=folder, check=True, capture_output=True, text=True, timeout=120)
+                    mp4s = sorted(Path(folder).rglob("*.mp4"), key=lambda p: p.stat().st_mtime, reverse=True)
+                    if not mp4s:
+                        raise SunraError("Sunra download produced no MP4 file")
+                    mp4s[0].replace(staged)
+                except (OSError, subprocess.SubprocessError, ValueError):
+                    raise SunraError("Sunra output could not be downloaded as video") from None
+        try:
             media = probe_video(staged)
             if not any(stream["codec_type"] == "video" for stream in media["streams"]):
                 raise SunraError("Sunra returned a file without a video stream")
@@ -211,7 +244,8 @@ def render_avatar(
             if metadata["estimated_credits"] is None:
                 metadata["estimated_credits"] = _credits(job, "estimated_credits")
             status = str(job.get("status", "")).lower()
-            if status in {"completed", "succeeded", "done"}:
+            files_pending = bool(job.get("filesPending") or job.get("files_pending"))
+            if status in {"completed", "succeeded", "done"} and not files_pending:
                 _download(job, output)
                 return metadata
             if status in {"failed", "error", "cancelled", "canceled", "expired"}:

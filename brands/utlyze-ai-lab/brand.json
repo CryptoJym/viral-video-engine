@@ -41,6 +41,8 @@
     "max_base_videos": 2,
     "base_size": [1080, 1920],
     "base_mode": "programmatic",
+    "avatar_template": "/Users/utlyze/Projects/viral-video-engine/brands/utlyze-ai-lab/default-host.png",
+    "sunra_model": "veed-fabric-1.0",
     "paid_generation": false,
     "schedule_lead_minutes": 15,
     "schedule_spacing_minutes": 45

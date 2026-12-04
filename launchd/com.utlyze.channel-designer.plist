@@ -17,7 +17,7 @@
     <string>-m</string>
     <string>pipeline.programmatic.run_channel_loop</string>
     <string>--brand</string><string>utlyze-ai-lab</string>
-    <string>--avatar-engine</string><string>auto</string>
+    <string>--avatar-engine</string><string>sunra</string>
     <string>--trend-brief</string><string>state/trends/latest-trend-brief.json</string>
     <string>--mode</string><string>draft</string>
     <string>--min-posts</string><string>5</string>
