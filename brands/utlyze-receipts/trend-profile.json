@@ -1,0 +1,71 @@
+{
+  "brand_id": "utlyze-receipts",
+  "target_icp": "$5M-$50M SMB business owners evaluating AI operations & Managed Intelligence ($5k-$15k+/mo)",
+  "region": "US",
+  "funnel_url": "https://www.utlyze.com/",
+  "branded_hashtag": "#Utlyze",
+  "spend_warning_usd": 0.11,
+  "lookback_hours": 72,
+  "seeds": {
+    "x_username": "zapier",
+    "instagram_username": "zapier",
+    "instagram_hashtag": "aioperations",
+    "youtube_channel_id": "UCcefcZRL2oaA_uBNeo5UOWg",
+    "linkedin_person": "https://www.linkedin.com/in/wadefoster/",
+    "linkedin_company": "https://www.linkedin.com/company/zapier/"
+  },
+  "operations_terms": [
+    "small business", "smb", "erp", "crm", "dispatch", "field service", "finance",
+    "reporting", "headcount", "margin", "managed intelligence", "manual work",
+    "approval", "invoice", "payroll", "capacity", "handoff", "close", "owner",
+    "sales pipeline", "back office", "operating cost"
+  ],
+  "consumer_terms": ["unboxing", "iphone", "gaming", "gadgets", "giveaway", "wallpaper", "phone case", "shopping haul"],
+  "topics": [
+    {
+      "topic": "AI automation for business operations",
+      "category": "ops_automation",
+      "query": "business process automation",
+      "terms": ["business process automation", "ops automation", "ai operations", "automated dispatch", "back office automation", "crm automation", "erp automation", "automated reporting", "automating operations"],
+      "hook": "Automate the handoff first",
+      "angle": "Time one manual handoff, automate it with an exception path, and measure the same step again.",
+      "hashtags": ["#AIOperations", "#BusinessAutomation", "#SMB"]
+    },
+    {
+      "topic": "AI approval and audit controls",
+      "category": "ai_governance",
+      "query": "AI approval workflow",
+      "terms": ["ai governance", "ai approval", "human approval", "human in the loop", "audit trail", "permission boundary", "approval gate"],
+      "hook": "Make AI earn write access",
+      "angle": "Show what an AI workflow can read, what it can change, and where a person signs off.",
+      "hashtags": ["#AIGovernance", "#AIOperations", "#SMB"]
+    },
+    {
+      "topic": "Margin lost to operating rework",
+      "category": "margin_leak",
+      "query": "margin leakage",
+      "terms": ["margin leak", "margin leakage", "rework cost", "invoice leakage", "cost to serve", "billing errors", "labor cost", "unbilled work"],
+      "hook": "Rework quietly eats your margin",
+      "angle": "Trace one exception from dispatch through invoicing and calculate the time or revenue lost.",
+      "hashtags": ["#MarginLeakage", "#AIOperations", "#SMB"]
+    },
+    {
+      "topic": "AI agent workflows for back-office teams",
+      "category": "agent_workflows",
+      "query": "AI agent workflow",
+      "terms": ["ai agent", "ai agents", "agent workflow", "agent workflows", "agentic workflow", "agentic workflows", "managed intelligence"],
+      "hook": "Give every agent an owner",
+      "angle": "Walk through one agent-owned task, name the person who handles exceptions, and show the result they review.",
+      "hashtags": ["#AIAgents", "#ManagedIntelligence", "#SMB"]
+    },
+    {
+      "topic": "Tool consolidation around one record",
+      "category": "tool_consolidation",
+      "query": "software tool consolidation",
+      "terms": ["tool consolidation", "software consolidation", "stack consolidation", "duplicate data entry", "system of record", "application sprawl", "saas sprawl"],
+      "hook": "Count how often you retype",
+      "angle": "Map one record across the stack and show where a single source can remove duplicate entry.",
+      "hashtags": ["#ToolConsolidation", "#AIOperations", "#SMB"]
+    }
+  ]
+}

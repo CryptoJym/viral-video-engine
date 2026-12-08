@@ -1,0 +1,8 @@
+# Camille Munday (@camille_munday) — Local Viewer Questions (Zero Paid Keys Required)
+# Paste real questions from Camille's top 10 videos (one per line, optional "@handle: question").
+# Copy to inbox/camille/viewer-questions.txt to override these starter prompts.
+@momtok_viewer: How do you actually juggle blended family mornings without losing your mind?
+@momtok_viewer: Wait where is that hair brush / everyday lip combo linked?
+@momtok_viewer: How do you decide what stays private vs what you share with kids online?
+@momtok_viewer: Okay be honest — what is your 5-minute get-ready routine when you have zero time?
+@momtok_viewer: What actually worked for keeping the house semi-sane with a baby and older kids?

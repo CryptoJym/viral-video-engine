@@ -150,17 +150,21 @@ def apply_video_redaction(
     width: int = 3840,
     height: int = 2160,
     extra_regions: list[dict[str, Any]] | None = None,
+    is_camera_only: bool = False,
 ) -> dict[str, Any]:
     """Render a privacy-masked video file via FFmpeg using brand redaction zones."""
+    output_video.parent.mkdir(parents=True, exist_ok=True)
+    if is_camera_only:
+        shutil.copy2(input_video, output_video)
+        return {"applied": False, "skipped_reason": "camera_only_no_desktop_regions", "regions": [], "output": str(output_video)}
     filter_graph, pixel_regions = build_redaction_filter(
         brand_cfg, width=width, height=height, extra_regions=extra_regions
     )
-    output_video.parent.mkdir(parents=True, exist_ok=True)
     if not filter_graph:
         shutil.copy2(input_video, output_video)
         return {"applied": False, "regions": [], "output": str(output_video)}
 
-    cmd = [
+    base_cmd = [
         "ffmpeg",
         "-y",
         "-i",
@@ -170,7 +174,7 @@ def apply_video_redaction(
         "-map",
         "[vout]",
         "-map",
-        "0:a?",
+        "0:a:0?",
         "-c:v",
         "libx264",
         "-preset",
@@ -179,13 +183,14 @@ def apply_video_redaction(
         "18",
         "-pix_fmt",
         "yuv420p",
-        "-c:a",
-        "copy",
-        "-movflags",
-        "+faststart",
-        str(output_video),
     ]
-    subprocess.run(cmd, capture_output=True, text=True, check=True, timeout=900)
+    tail_cmd = ["-movflags", "+faststart", str(output_video)]
+    cmd = [*base_cmd, "-c:a", "copy", *tail_cmd]
+    res = subprocess.run(cmd, capture_output=True, text=True, check=False, timeout=900)
+    if res.returncode != 0:
+        # Fallback: re-encode primary audio to AAC when MOV contains non-MP4 audio codec (e.g. apple_apac / pcm)
+        aac_cmd = [*base_cmd, "-c:a", "aac", "-b:a", "192k", *tail_cmd]
+        subprocess.run(aac_cmd, capture_output=True, text=True, check=True, timeout=900)
     return {"applied": True, "regions": pixel_regions, "output": str(output_video), "filter": filter_graph}
 
 
@@ -303,13 +308,17 @@ def audit_privacy(
     width: int = 3840,
     height: int = 2160,
     run_ocr: bool = False,
+    is_camera_only: bool = False,
 ) -> RedactionAudit:
     """Run complete privacy shield planning + transcript/caption/OCR leak audit."""
     pr = brand_cfg.get("privacy_redaction") or {}
     mandatory = bool(pr.get("mandatory", False))
     block_on_match = bool(pr.get("block_on_leak_match", True))
 
-    ff_filter, regions = build_redaction_filter(brand_cfg, width=width, height=height)
+    if is_camera_only:
+        ff_filter, regions = "", []
+    else:
+        ff_filter, regions = build_redaction_filter(brand_cfg, width=width, height=height)
     findings: list[LeakFinding] = []
     findings.extend(scan_text_for_leaks(transcript_text, brand_cfg, source="transcript"))
     for cap in captions or []:

@@ -1,20 +1,28 @@
 #!/usr/bin/env bash
-# One-Click Plug-and-Play Installer — Camille Munday ("Anti-Aesthetic MomTok") Daily 5-Videos/Day Pipeline
+# One-Click Plug-and-Play Installer — Camille Munday ("Anti-Aesthetic MomTok") Organic Pilot Kit
 #
 # Usage:
+#   # From portable pilot bundle (recommended on Sam's MacBook — includes latest Dec 7-8 MOV/QC fixes):
+#   ./scripts/setup-camille.sh --bundle /path/to/viral-video-engine-camille-pilot.tar.gz --dir ~/viral-video-engine
+#
+#   # Or directly from GitHub:
 #   curl -fsSL https://raw.githubusercontent.com/CryptoJym/viral-video-engine/main/scripts/setup-camille.sh | bash
 #
 # Optional flags / env overrides:
 #   --dry-run                Print every step without installing packages or mutating files
 #   --dir <path>             Custom install directory (default: $HOME/viral-video-engine)
+#   --bundle <tar.gz>        Extract from a local portable pilot tarball instead of git clone
+#   --branch <name>          Git branch to checkout when cloning (default: main)
 #   INSTALL_DIR=<path>       Same as --dir
 #   SKIP_BREW=1              Skip Homebrew/system package installation
 
 set -euo pipefail
 
 BRAND_ID="camille-momtok"
-BRAND_LABEL="Camille Munday (@camille_munday — Anti-Aesthetic MomTok)"
+BRAND_LABEL="Camille Munday (@camille_munday — Anti-Aesthetic MomTok Organic Pilot)"
 REPO_URL="${REPO_URL:-https://github.com/CryptoJym/viral-video-engine.git}"
+BRANCH="${BRANCH:-main}"
+BUNDLE_PATH="${BUNDLE_PATH:-}"
 INSTALL_DIR="${INSTALL_DIR:-${HOME}/viral-video-engine}"
 DRY_RUN="${DRY_RUN:-0}"
 SKIP_BREW="${SKIP_BREW:-0}"
@@ -23,9 +31,11 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --dry-run) DRY_RUN="1"; shift ;;
     --dir) INSTALL_DIR="$2"; shift 2 ;;
+    --bundle) BUNDLE_PATH="$2"; shift 2 ;;
+    --branch) BRANCH="$2"; shift 2 ;;
     --skip-brew) SKIP_BREW="1"; shift ;;
     -h|--help)
-      sed -n '2,12p' "$0"
+      sed -n '2,18p' "$0"
       exit 0
       ;;
     *)
@@ -46,7 +56,7 @@ run_step() {
 }
 
 OS_NAME="$(uname -s)"
-log "Viral Video Engine — One-Click Setup for ${BRAND_LABEL}"
+log "Viral Video Engine — Organic Pilot Setup for ${BRAND_LABEL}"
 note "OS: ${OS_NAME} | Target folder: ${INSTALL_DIR} | Dry-run: ${DRY_RUN}"
 
 # 1. System toolchain (Homebrew on macOS, apt/manual guidance on Linux)
@@ -112,14 +122,19 @@ if [[ "${SKIP_BREW}" != "1" ]]; then
   fi
 fi
 
-# 2. Clone or update viral-video-engine repo
-log "Cloning / updating viral-video-engine into ${INSTALL_DIR}..."
-if [[ -d "${INSTALL_DIR}/.git" ]]; then
+# 2. Install from portable pilot bundle OR clone/update repo
+if [[ -n "${BUNDLE_PATH}" ]]; then
+  log "Extracting portable Camille pilot bundle ${BUNDLE_PATH} into ${INSTALL_DIR}..."
+  run_step mkdir -p "${INSTALL_DIR}"
+  run_step tar -xzf "${BUNDLE_PATH}" -C "${INSTALL_DIR}" --strip-components=1
+elif [[ -d "${INSTALL_DIR}/.git" ]]; then
+  log "Updating existing viral-video-engine checkout in ${INSTALL_DIR}..."
   run_step git -C "${INSTALL_DIR}" pull --ff-only
 elif [[ -d "${INSTALL_DIR}" && -f "${INSTALL_DIR}/package.json" ]]; then
-  note "Existing repo checkout detected at ${INSTALL_DIR}; skipping clone."
+  log "Existing viral-video-engine folder detected at ${INSTALL_DIR}; skipping clone."
 else
-  run_step git clone "${REPO_URL}" "${INSTALL_DIR}"
+  log "Cloning viral-video-engine (${BRANCH}) into ${INSTALL_DIR}..."
+  run_step git clone --branch "${BRANCH}" "${REPO_URL}" "${INSTALL_DIR}"
 fi
 
 # 3. Install Node render engine dependencies (HyperFrames + Remotion + GSAP + TypeScript)
@@ -132,8 +147,8 @@ else
   note "Warning: npm/pnpm not found on PATH yet; install Node 22+ then run: npm --prefix \"${INSTALL_DIR}\" install"
 fi
 
-# 4. Install all 8 portable AI agent skills into BOTH Google Neon (~/.agents/skills) AND Claude Code (~/.claude/skills)
-log "Installing all 8 custom video automation skills for Google Neon & Claude Code..."
+# 4. Install portable AI agent skills into ~/.agents/skills and ~/.claude/skills
+log "Installing portable video automation skills..."
 AGENTS_SKILLS_DST="${HOME}/.agents/skills"
 CLAUDE_SKILLS_DST="${HOME}/.claude/skills"
 SKILLS_SRC="${INSTALL_DIR}/.agents/skills"
@@ -151,15 +166,26 @@ if [[ -d "${SKILLS_SRC}" ]]; then
   done
   note "Installed ${INSTALLED_COUNT} skills into ${AGENTS_SKILLS_DST} and ${CLAUDE_SKILLS_DST}"
 else
-  note "[dry-run] Would copy all 8 skills from ${SKILLS_SRC} into ${AGENTS_SKILLS_DST} and ${CLAUDE_SKILLS_DST}"
+  note "[dry-run] Would copy skills from ${SKILLS_SRC} into ${AGENTS_SKILLS_DST} and ${CLAUDE_SKILLS_DST}"
 fi
 
-# 5. Prepare .env and Camille local inbox folder
-log "Preparing .env config and inbox/camille/..."
-run_step mkdir -p "${INSTALL_DIR}/inbox/camille" "${INSTALL_DIR}/logs"
+# 5. Prepare .env, Camille inbox, top-video reference folder, and organic hand-post pack dir
+log "Preparing Camille organic inbox, top-video reference folder, and Ready-to-Post pack..."
+run_step mkdir -p \
+  "${INSTALL_DIR}/inbox/camille" \
+  "${INSTALL_DIR}/inbox/camille/reference-top-videos" \
+  "${INSTALL_DIR}/state/camille-pilot" \
+  "${INSTALL_DIR}/logs" \
+  "${HOME}/Pictures/Ready-to-Post-Camille"
+
+if [[ ! -f "${INSTALL_DIR}/inbox/camille/viewer-questions.txt" && -f "${INSTALL_DIR}/brands/camille-momtok/viewer-questions.example.txt" ]]; then
+  run_step cp "${INSTALL_DIR}/brands/camille-momtok/viewer-questions.example.txt" "${INSTALL_DIR}/inbox/camille/viewer-questions.txt"
+  note "Seeded ${INSTALL_DIR}/inbox/camille/viewer-questions.txt (edit with real top-video questions; zero paid keys needed)"
+fi
+
 if [[ ! -f "${INSTALL_DIR}/.env" && -f "${INSTALL_DIR}/.env.example" ]]; then
   run_step cp "${INSTALL_DIR}/.env.example" "${INSTALL_DIR}/.env"
-  note "Created ${INSTALL_DIR}/.env from .env.example"
+  note "Created ${INSTALL_DIR}/.env from .env.example (optional — organic hand-post pilot needs ZERO paid API keys)"
 else
   note "Keeping existing ${INSTALL_DIR}/.env (not overwritten)"
 fi
@@ -172,29 +198,44 @@ else
   note "[dry-run] python3 \"${INSTALL_DIR}/pipeline/run_daily.py\" --doctor --brand ${BRAND_ID}"
 fi
 
-cat <<EOF
+cat <<BANNER_END
 
 ================================================================================
-CAMILLE MOMTOK SETUP COMPLETE! Next 3 quick steps:
+CAMILLE MOMTOK ORGANIC PILOT SETUP COMPLETE! (Zero scheduling APIs required)
 ================================================================================
-1. Connect Dropbox intake (zero desktop app required):
+Why organic local delivery?
+  TikTok & Instagram throttle third-party scheduling APIs and TikTok Shop strips
+  yellow-basket product anchors on API-flagged posts. Every edited clip lands
+  directly in:
+    - ${HOME}/Pictures/Ready-to-Post-Camille/   (MP4 + *-CAPTION.txt + TikTok Shop steps)
+    - Apple Photos album 'Ready to Post - Camille' (iCloud-syncs to iPhone)
+
+Next 4 quick steps:
+1. Train on Camille's top-performing videos (zero paid keys):
+   Drop 5-10 of Camille's top videos into:
+     ${INSTALL_DIR}/inbox/camille/reference-top-videos/
+   Run:
+     python3 "${INSTALL_DIR}/pipeline/style_trainer.py" profile --brand camille-momtok
+   Paste real viewer questions from her top 10 videos into:
+     ${INSTALL_DIR}/inbox/camille/viewer-questions.txt
+
+2. Drop raw footage into ${INSTALL_DIR}/inbox/camille/ (or connect Dropbox via rclone):
    rclone config create dropbox-camille dropbox
-   Then set DROPBOX_RCLONE_REMOTE=dropbox-camille:/Camille-Raw-Intake in:
-   ${INSTALL_DIR}/.env
 
-2. Paste your API keys & Zernio account IDs into ${INSTALL_DIR}/.env:
-   - ZERNIO_API_KEY       (https://zernio.com)
-   - APIFY_TOKEN          (https://apify.com — powers the daily Comment-Reply miner)
-   - ZERNIO_ACCOUNT_TIKTOK / ZERNIO_ACCOUNT_INSTAGRAM / ZERNIO_ACCOUNT_YOUTUBE
-
-3. Test dry-run, then optionally arm the 8:00 AM daily scheduler (safe --draft default):
+3. Run a safe dry-run, then render your first organic pack (draft/local-pack default):
    python3 "${INSTALL_DIR}/pipeline/run_daily.py" --brand camille-momtok --dry-run
+   python3 "${INSTALL_DIR}/pipeline/run_daily.py" --brand camille-momtok --draft
+
+4. Post organically & tag TikTok Shop products in 10 seconds:
+   - Mobile (TikTok Shop): Open TikTok app -> + -> 'Ready to Post - Camille' album ->
+     paste caption -> tap Add Link -> Product (or Save to Drafts).
+   - Desktop organic upload (non-Shop): https://www.tiktok.com/tiktokstudio/upload
+   - Log views & feedback so the engine adapts:
+     python3 "${INSTALL_DIR}/pipeline/style_trainer.py" feedback --brand camille-momtok \\
+       --clip-id slot-01 --format FORMAT_A --views 45000 --note "opener hit hard"
+
+Optional daily scheduler (stays in safe --draft / local-pack mode) + 1-step undo:
    "${INSTALL_DIR}/schedules/install-launchagent.sh" --brand camille-momtok --hour 8 --minute 0 --mode draft
-
-   Undo scheduler anytime in one command:
-   "${INSTALL_DIR}/schedules/undo-launchagent.sh" --brand camille-momtok
-
-Open Google Antigravity (Neon Extra High Think) or Claude Code (Claude 5.5 MaxThink)
-inside ${INSTALL_DIR} and say: "Run today's 5 Camille MomTok videos in draft mode."
+   Undo: "${INSTALL_DIR}/schedules/undo-launchagent.sh" --brand camille-momtok
 ================================================================================
-EOF
+BANNER_END

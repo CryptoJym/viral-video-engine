@@ -390,6 +390,15 @@ def _compute_craft_score(
     return round(min(10.0, hook_pts + entry_pts + pacing_pts + std_pts + loop_pts), 2)
 
 
+_DANGLING_TAIL_WORDS = frozenset(
+    {
+        "to", "the", "a", "an", "of", "for", "and", "or", "but", "in", "on", "with",
+        "like", "that", "is", "are", "was", "were", "my", "your", "our", "so", "one",
+        "this", "it", "at", "by", "from", "as", "into", "about", "going", "just",
+    }
+)
+
+
 def _clean_headline(text: str, max_words: int = 7) -> str:
     cleaned = re.sub(r"\s+", " ", text).strip(" ,;:-")
     # Strip weak conversational fillers from headline display
@@ -397,9 +406,25 @@ def _clean_headline(text: str, max_words: int = 7) -> str:
     words = cleaned.split()
     if not words:
         return "Look at the real numbers"
-    selected = words[:max_words]
-    out = " ".join(selected).rstrip(",;:")
+    selected = list(words[:max_words])
+    while len(selected) > 3 and re.sub(r"[^a-z0-9']+", "", selected[-1].lower()) in _DANGLING_TAIL_WORDS:
+        selected.pop()
+    out = " ".join(selected).rstrip(",;:-")
     return out[0].upper() + out[1:] if out else out
+
+
+def resolve_adaptive_clip_count(total_dur: float, target_count: int, brand_cfg: dict[str, Any]) -> tuple[int, bool]:
+    """Scale clip count to actual source duration when drop-driven adaptive mode is enabled."""
+    override_cfg = ((brand_cfg.get("native_handpost_pack") or {}).get("phone_override_mode") or {})
+    if not bool(override_cfg.get("enabled")) or not bool(override_cfg.get("adaptive_clip_count_from_duration")):
+        return target_count, False
+    if total_dur < 150.0:
+        return 1, True
+    if total_dur < 330.0:
+        return min(2, target_count), True
+    if total_dur < 540.0:
+        return min(3, target_count), True
+    return target_count, True
 
 
 def score_window(
@@ -485,6 +510,15 @@ def _build_caption_draft(
         draft = f"{headline}. {suffix}"
         return draft[:100].strip()
 
+    # Less-is-More authentic short caption for real-human Stream A channels:
+    # 96% of @of1ai organic winners use short/natural captions (<40-100 chars) with zero outbound URLs or AI-slop footers.
+    caption_style = str(pub.get("caption_style") or "").strip().lower()
+    if caption_style == "authentic_short":
+        clean_head = re.sub(r"\s+", " ", str(headline or "")).strip()
+        if clean_head and clean_head[-1] not in ".!?":
+            clean_head += "."
+        return clean_head[:100].strip()
+
     domain = str(cta.get("domain") or "utlyze.com")
     yt_handle = str(cta.get("youtube_handle") or brand_cfg.get("handle") or "")
     footer = str(pub.get("footer") or "").strip()
@@ -519,7 +553,8 @@ def atomize_into_daily_five(
     primary_channel = channels_list[0] if len(channels_list) == 1 else (",".join(channels_list) if channels_list else "multi_channel")
     words = list(transcript.get("words") or [])
     total_dur = float(transcript.get("duration_sec") or (words[-1]["end"] if words else 45.0))
-    target_count = int(brand_cfg.get("daily_target_count") or 5)
+    raw_target_count = int(brand_cfg.get("daily_target_count") or 5)
+    target_count, adaptive_clip_mode = resolve_adaptive_clip_count(total_dur, raw_target_count, brand_cfg)
     formats = list(brand_cfg.get("formats") or [])
     if not formats:
         formats = [
@@ -541,7 +576,9 @@ def atomize_into_daily_five(
     step_sec = max(6.0, min(15.0, usable_dur / 10.0))
     t = search_start
     while t < max(search_start + 1.0, total_dur - 5.0):
-        for span in (14.0, 30.0, 50.0):
+        max_fmt_sec = max((float(f.get("max_sec") or 50.0) for f in formats), default=50.0)
+        cand_spans = (35.0, 65.0, 105.0, 140.0) if max_fmt_sec >= 90.0 else (14.0, 30.0, 50.0)
+        for span in cand_spans:
             end_t = min(total_dur, t + span)
             if end_t - t < 6.0:
                 continue
@@ -592,8 +629,23 @@ def atomize_into_daily_five(
                 best_rank = rank
                 best = cand
 
+        # In adaptive drop-driven mode, a single short take (<150s) keeps the whole authentic thought
+        if adaptive_clip_mode and target_count == 1 and idx == 0 and total_dur <= max_sec:
+            full_sc, full_bd, full_ex = score_window(words, 0.0, total_dur, brand_cfg, click_cues=click_cues)
+            if full_ex:
+                best = {
+                    "start": 0.0,
+                    "end": round(total_dur, 2),
+                    "score": full_sc,
+                    "breakdown": full_bd,
+                    "excerpt": full_ex,
+                }
+
         fallback_mode = "distinct_window"
         if best is None:
+            if adaptive_clip_mode and len(manifests) >= 1:
+                # Never manufacture overlapping filler duplicates from a short authentic drop
+                break
             # Graceful flex/fallback when source footage is short (< ~90s):
             # slice distinct overlapping/angled sub-windows so 5 pieces/day are reliably produced.
             fallback_mode = "short_source_flex_angle"

@@ -155,14 +155,50 @@ def ffprobe_media(path: Path) -> dict[str, Any]:
     except (TypeError, ValueError):
         duration = None
 
+    rotation = 0
+    if vstream:
+        for sd in vstream.get("side_data_list") or []:
+            if isinstance(sd, dict) and sd.get("rotation") is not None:
+                try:
+                    rotation = int(round(float(sd["rotation"])))
+                    break
+                except (TypeError, ValueError):
+                    pass
+        if rotation == 0:
+            rot_tag = (vstream.get("tags") or {}).get("rotate")
+            if rot_tag is not None:
+                try:
+                    rotation = int(round(float(rot_tag)))
+                except (TypeError, ValueError):
+                    rotation = 0
+
+    coded_w = int(vstream["width"]) if vstream and vstream.get("width") else None
+    coded_h = int(vstream["height"]) if vstream and vstream.get("height") else None
+    disp_w, disp_h = coded_w, coded_h
+    if coded_w and coded_h and (abs(rotation) % 180 == 90):
+        disp_w, disp_h = coded_h, coded_w
+
+    bit_rate_mbps = None
+    try:
+        br = float(fmt.get("bit_rate") or (vstream or {}).get("bit_rate") or 0)
+        if br > 0:
+            bit_rate_mbps = round(br / 1_000_000.0, 2)
+    except (TypeError, ValueError):
+        bit_rate_mbps = None
+
     return {
         "duration_sec": duration,
-        "width": int(vstream["width"]) if vstream and vstream.get("width") else None,
-        "height": int(vstream["height"]) if vstream and vstream.get("height") else None,
+        "width": disp_w,
+        "height": disp_h,
+        "coded_width": coded_w,
+        "coded_height": coded_h,
+        "rotation": rotation,
         "fps": fps,
         "video_codec": vstream.get("codec_name") if vstream else None,
+        "color_transfer": vstream.get("color_transfer") if vstream else None,
         "audio_codec": astream.get("codec_name") if astream else None,
         "has_audio": astream is not None,
+        "bit_rate_mbps": bit_rate_mbps,
     }
 
 

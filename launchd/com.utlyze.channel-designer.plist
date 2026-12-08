@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.utlyze.channel-designer</string>
+  <key>WorkingDirectory</key>
+  <string>__REPO_DIR__</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/opt/homebrew/bin/uv</string>
+    <string>run</string><string>--no-project</string>
+    <string>--python</string><string>3.13</string>
+    <string>--with</string><string>pillow</string>
+    <string>--with</string><string>reportlab</string>
+    <string>python3</string>
+    <string>-m</string>
+    <string>pipeline.programmatic.run_channel_loop</string>
+    <string>--brand</string><string>utlyze-ai-lab</string>
+    <string>--avatar-engine</string><string>sunra</string>
+    <string>--trend-brief</string><string>state/trends/latest-trend-brief.json</string>
+    <string>--mode</string><string>schedule</string>
+    <string>--min-posts</string><string>5</string>
+  </array>
+  <!-- launchd uses host local time. This template assumes America/Denver. -->
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key><integer>12</integer>
+    <key>Minute</key><integer>0</integer>
+  </dict>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>__HOME__/bin:__HOME__/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+  </dict>
+  <key>StandardOutPath</key>
+  <string>__HOME__/Library/Logs/channel-designer.log</string>
+  <key>StandardErrorPath</key>
+  <string>__HOME__/Library/Logs/channel-designer.error.log</string>
+</dict>
+</plist>

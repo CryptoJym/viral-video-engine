@@ -30,6 +30,7 @@ from pipeline.adapters.apple_photos import (  # noqa: E402
     export_photos_asset,
     mark_asset_audited,
     scan_apple_photos,
+    tag_asset_album,
 )
 from pipeline.adapters.cloud_sync import ProcessedLedger, mine_apify_comments, sync_cloud_sources  # noqa: E402
 from pipeline.adapters.local_cap import concat_cap_segments, ffprobe_media, scan_local_and_cap  # noqa: E402
@@ -43,6 +44,7 @@ from pipeline.broll.router import check_broll_providers, route_broll  # noqa: E4
 from pipeline.config import (  # noqa: E402
     get_runs_dir,
     list_brands,
+    get_state_dir,
     load_brand_config,
     load_dotenv,
     resolve_path,
@@ -51,12 +53,19 @@ from pipeline.config import (  # noqa: E402
 )
 from pipeline.publish.bluesky_atproto import BlueskyAtprotoPublisher  # noqa: E402
 from pipeline.publish.zernio_client import ZernioClient, build_multiplatform_payload  # noqa: E402
+from pipeline.edit_loops import export_native_handpost_pack, render_and_refine_vertical_clip, write_loop_roi_sidecar  # noqa: E402
 from pipeline.redact import apply_video_redaction, audit_privacy  # noqa: E402
 from pipeline.transcribe_and_cut import (  # noqa: E402
     apply_edl_and_loudnorm,
     detect_available_transcribe_backends,
     detect_and_filter_mistakes,
     transcribe_media,
+)
+from pipeline.vetting import (  # noqa: E402
+    VettingLedger,
+    validate_rendered_clip_for_publish,
+    vet_video_intent,
+    vetting_config,
 )
 from pipeline.youtube_longform import build_flagship_package  # noqa: E402
 
@@ -223,10 +232,15 @@ def run_pipeline(args: argparse.Namespace) -> int:
     photos_export_report: dict[str, Any] | None = None
     photos_audit_transition: dict[str, Any] | None = None
     selected_asset: dict[str, Any] | None = None
+    vcfg = vetting_config(brand_cfg)
+    vetting_enabled = bool(vcfg.get("enabled", True)) and not bool(getattr(args, "skip_vetting", False))
+    vetting_ledger = VettingLedger()
+    vetting_rejected_candidates: list[dict[str, Any]] = []
+    selected_vetting: dict[str, Any] | None = None
 
     if args.input:
         in_path = resolve_path(args.input)
-        selected_asset = {
+        explicit_asset = {
             "source_kind": "explicit_input",
             "source_origin": "explicit_input",
             "name": in_path.stem,
@@ -235,6 +249,24 @@ def run_pipeline(args: argparse.Namespace) -> int:
             "sha256": f"explicit:{in_path.name}",
             "click_cues": [],
         }
+        if not args.dry_run and vetting_enabled:
+            vet_res = vet_video_intent(
+                in_path,
+                explicit_asset,
+                brand_cfg,
+                work_dir=staging_dir / "vetting" / "explicit",
+                dry_run=False,
+            )
+            vetting_ledger.record(vet_res, brand_id=brand_id, asset=explicit_asset)
+            if not vet_res.get("approved"):
+                vetting_rejected_candidates.append(
+                    {"filename": in_path.name, "source_origin": "explicit_input", **vet_res}
+                )
+            else:
+                selected_asset = explicit_asset
+                selected_vetting = vet_res
+        else:
+            selected_asset = explicit_asset
     else:
         prefer_cap = bool((brand_cfg.get("ingest") or {}).get("prefer_raw_cap_tracks", False))
         merged_candidates: list[dict[str, Any]] = []
@@ -243,7 +275,9 @@ def run_pipeline(args: argparse.Namespace) -> int:
 
         def _candidate_rank(item: dict[str, Any]) -> tuple[int, float]:
             kind = str(item.get("source_kind") or "")
-            if kind == "apple_photos" and item.get("in_intake_album"):
+            if kind == "apple_photos" and item.get("in_approved_album"):
+                tier = -1
+            elif kind == "apple_photos" and item.get("in_intake_album"):
                 tier = 0
             elif kind == "cap_bundle" and prefer_cap:
                 tier = 1
@@ -255,12 +289,36 @@ def run_pipeline(args: argparse.Namespace) -> int:
 
         merged_candidates.sort(key=_candidate_rank)
 
-        for asset in merged_candidates:
+        include_backlog = bool(getattr(args, "include_backlog", False))
+        for cand_idx, asset in enumerate(merged_candidates):
             sha = str(asset.get("sha256") or "")
             ap_uuid = str(asset.get("apple_photos_uuid") or "")
-            if not args.dry_run and ledger.has_asset(sha256_hex=sha, apple_photos_uuid=ap_uuid, brand_id=brand_id):
+            in_approved = bool(asset.get("in_approved_album"))
+            if not args.dry_run:
+                is_fresh, stale_reason = _is_fresh_drop_candidate(asset, brand_cfg, include_backlog=include_backlog)
+                if not is_fresh:
+                    continue
+            if not args.dry_run and not in_approved and ledger.has_asset(sha256_hex=sha, apple_photos_uuid=ap_uuid, brand_id=brand_id):
                 continue
+            if not args.dry_run and vetting_enabled and not in_approved:
+                prior_vet = vetting_ledger.is_rejected_or_held(
+                    apple_photos_uuid=ap_uuid or None,
+                    sha256=sha or None,
+                    brand_id=brand_id,
+                )
+                if prior_vet is not None:
+                    vetting_rejected_candidates.append(
+                        {
+                            "filename": asset.get("original_filename") or asset.get("name"),
+                            "apple_photos_uuid": ap_uuid or None,
+                            "cached_vetting_rejection": True,
+                            "verdict": prior_vet.get("verdict"),
+                            "reason": prior_vet.get("reason"),
+                        }
+                    )
+                    continue
 
+            candidate_asset = asset
             if asset.get("source_kind") == "apple_photos":
                 if args.dry_run:
                     photos_export_report = export_photos_asset(
@@ -284,15 +342,102 @@ def run_pipeline(args: argparse.Namespace) -> int:
                     continue
                 exported_asset = export_res["asset"]
                 exported_sha = str(exported_asset.get("sha256") or "")
-                if exported_sha and ledger.has_sha(exported_sha, brand_id=brand_id):
-                    # Duplicate content already processed via another source (e.g. Downloads); mark audited and advance
+                if exported_sha and not in_approved and ledger.has_sha(exported_sha, brand_id=brand_id):
                     photos_audit_transition = mark_asset_audited(ap_uuid, brand_cfg, dry_run=False)
                     continue
-                selected_asset = exported_asset
-                break
+                candidate_asset = exported_asset
 
-            selected_asset = asset
+            if not args.dry_run and vetting_enabled:
+                vet_res = vet_video_intent(
+                    Path(str(candidate_asset["primary_video"])),
+                    candidate_asset,
+                    brand_cfg,
+                    work_dir=staging_dir / "vetting" / f"cand-{cand_idx:02d}",
+                    dry_run=False,
+                )
+                vetting_ledger.record(vet_res, brand_id=brand_id, asset=candidate_asset)
+                if not vet_res.get("approved"):
+                    verdict_str = str(vet_res.get("verdict") or "HOLD_FOR_REVIEW")
+                    cand_sha = str(candidate_asset.get("sha256") or sha or "")
+                    cand_uuid = str(candidate_asset.get("apple_photos_uuid") or ap_uuid or "")
+                    if cand_sha or cand_uuid:
+                        ledger.record(
+                            cand_sha,
+                            brand_id=brand_id,
+                            source_uri=str(candidate_asset.get("primary_video") or ""),
+                            run_id=run_id,
+                            apple_photos_uuid=cand_uuid or None,
+                            source_origin=f"vetting_{verdict_str.lower()}",
+                        )
+                    album_tag_res = None
+                    if candidate_asset.get("source_kind") == "apple_photos" and cand_uuid:
+                        mark_asset_audited(cand_uuid, brand_cfg, dry_run=False)
+                        dest_album = (
+                            vcfg["review_album"]
+                            if verdict_str == "HOLD_FOR_REVIEW"
+                            else vcfg["rejected_album"]
+                        )
+                        album_tag_res = tag_asset_album(cand_uuid, dest_album, dry_run=False)
+                    vetting_rejected_candidates.append(
+                        {
+                            "filename": candidate_asset.get("original_filename") or candidate_asset.get("name"),
+                            "apple_photos_uuid": cand_uuid or None,
+                            "source_origin": candidate_asset.get("source_origin"),
+                            "album_tag": album_tag_res,
+                            **vet_res,
+                        }
+                    )
+                    continue
+                selected_vetting = vet_res
+
+            selected_asset = candidate_asset
             break
+
+    # Fail closed cleanly if no candidate passed content-intent vetting (never schedule unvetted media)
+    if not args.dry_run and selected_asset is None:
+        receipt = {
+            "ok": True,
+            "status": "no_vetted_candidates",
+            "run_id": run_id,
+            "brand_id": brand_id,
+            "display_name": brand_cfg.get("display_name"),
+            "mode": mode,
+            "created_at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds"),
+            "run_dir": str(run_dir),
+            "content_vetting": {
+                "enabled": vetting_enabled,
+                "selected": None,
+                "rejected_count": len(vetting_rejected_candidates),
+                "rejected_candidates": vetting_rejected_candidates,
+            },
+            "published_zernio_post_ids": [],
+            "published_bluesky_uris": [],
+        }
+        receipt_file = run_dir / "receipt.json"
+        write_json_atomic(receipt_file, receipt)
+        print(
+            json.dumps(
+                {
+                    "ok": True,
+                    "status": "no_vetted_candidates",
+                    "run_id": run_id,
+                    "brand_id": brand_id,
+                    "mode": mode,
+                    "vetting_rejected_count": len(vetting_rejected_candidates),
+                    "rejected_summaries": [
+                        {
+                            "filename": r.get("filename"),
+                            "verdict": r.get("verdict"),
+                            "reason": r.get("reason"),
+                        }
+                        for r in vetting_rejected_candidates
+                    ],
+                    "receipt_file": str(receipt_file),
+                },
+                indent=2,
+            )
+        )
+        return 0
 
     # 2. Transcription + Mistake Filter
     if selected_asset and not args.dry_run:
@@ -306,12 +451,23 @@ def run_pipeline(args: argparse.Namespace) -> int:
     transcript["removed_mistakes_count"] = len(removed_mistakes)
 
     # 3. Privacy Redaction & Leak Audit
+    is_camera_only = bool(
+        selected_asset
+        and (
+            str(selected_asset.get("source_origin") or "") == "apple_photos"
+            or (
+                int(selected_asset.get("height") or 0) > int(selected_asset.get("width") or 0)
+                and not selected_asset.get("camera_video")
+            )
+        )
+    )
     privacy = audit_privacy(
         brand_cfg,
         transcript_text=str(transcript.get("full_text") or ""),
         width=int((selected_asset or {}).get("width") or 3840),
         height=int((selected_asset or {}).get("height") or 2160),
         run_ocr=False,
+        is_camera_only=is_camera_only,
     )
     if privacy.blocked:
         receipt = {
@@ -342,9 +498,20 @@ def run_pipeline(args: argparse.Namespace) -> int:
 
     # 5. Comment-Miner + Trend-Bridge + 1-to-5 Daily Short-Form Atomization with Loop-ROI Metadata
     pub_cfg = brand_cfg.get("publishing") or {}
+    disabled_platforms = {
+        str(p).strip().lower()
+        for p in (pub_cfg.get("disabled_platforms") or [])
+        if str(p).strip()
+    }
     raw_accounts = pub_cfg.get("accounts") or {}
-    active_targets = {k: str(v).strip() for k, v in raw_accounts.items() if str(v or "").strip()}
-    target_channels_for_roi = list(active_targets.keys()) or list(raw_accounts.keys())
+    active_targets = {
+        k: str(v).strip()
+        for k, v in raw_accounts.items()
+        if str(v or "").strip() and k.lower() not in disabled_platforms
+    }
+    target_channels_for_roi = list(active_targets.keys()) or [
+        k for k in raw_accounts.keys() if k.lower() not in disabled_platforms
+    ]
     source_origin = str((selected_asset or {}).get("source_origin") or "local_inbox")
     resolved_loops, edit_passes_applied = resolve_edit_passes(brand_cfg, getattr(args, "loops", None))
 
@@ -404,8 +571,9 @@ def run_pipeline(args: argparse.Namespace) -> int:
             if stitched.get("mic"):
                 src_mic = Path(stitched["mic"])
 
-        # Mandatory privacy shield BEFORE slicing any short-form clip
-        if privacy.regions_applied:
+        src_cam = Path(str(selected_asset["camera_video"])) if selected_asset.get("camera_video") else None
+        # Mandatory privacy shield BEFORE slicing any short-form clip (skipped for portrait/iPhone camera-only feeds)
+        if privacy.regions_applied and not is_camera_only:
             probed = ffprobe_media(src_video)
             src_w = int(probed.get("width") or selected_asset.get("width") or 3840)
             src_h = int(probed.get("height") or selected_asset.get("height") or 2160)
@@ -416,29 +584,108 @@ def run_pipeline(args: argparse.Namespace) -> int:
                 brand_cfg,
                 width=src_w,
                 height=src_h,
+                is_camera_only=is_camera_only,
             )
             src_video = redacted_master
 
+        min_edit_loops = max(3, int(resolved_loops or 3))
         for clip in daily_clips:
             out_mp4 = run_dir / "clips" / f"slot-{clip['slot_index']:02d}-{clip['format_id'].lower()}.mp4"
-            cut_res = apply_edl_and_loudnorm(
+            cut_res = render_and_refine_vertical_clip(
                 src_video,
                 out_mp4,
-                clip["silence_edl"],
+                clip,
+                transcript,
                 brand_cfg,
+                camera_video=src_cam,
                 external_audio=src_mic,
+                min_loops=min_edit_loops,
             )
             rendered_clips.append({"slot_index": clip["slot_index"], "redacted_source": bool(redaction_exec.get("applied")), **cut_res})
 
     # 8. Publishing Payloads (Zernio + optional direct Bluesky ATProto)
-    schedule_iso = build_scheduled_iso_times((brand_cfg.get("schedule") or {}).get("slots_local_time") or [])
     timezone_name = str(brand_cfg.get("timezone") or os.environ.get("ZERNIO_TIMEZONE") or "America/Denver")
-
     zernio = ZernioClient()
+    sched_date_arg = str(getattr(args, "schedule_date", "") or "").strip()
+    sched_date = dt.date.fromisoformat(sched_date_arg) if sched_date_arg else None
+    schedule_collision_rolled_from: str | None = None
+    slots_local_time = list((brand_cfg.get("schedule") or {}).get("slots_local_time") or [])
+    existing_zernio_posts: list[dict[str, Any]] | None = None
+    if not args.dry_run and zernio.is_configured():
+        existing_zernio_posts = list(zernio.list_scheduled_posts()) + list(zernio.list_recent_published_posts())
+
+    from zoneinfo import ZoneInfo
+
+    today_local = dt.datetime.now(ZoneInfo(timezone_name)).date()
+    pack_cfg = brand_cfg.get("native_handpost_pack") or {}
+    override_cfg = pack_cfg.get("phone_override_mode") or {}
+    phone_override_on = bool(pack_cfg.get("enabled")) and bool(override_cfg.get("enabled"))
+    same_day_export = phone_override_on and bool(override_cfg.get("same_day_export", True))
+    hold_crosspost_until_winner = (
+        phone_override_on
+        and bool(override_cfg.get("hold_crosspost_until_phone_winner", True))
+        and not bool(getattr(args, "force_crosspost", False))
+    )
+
+    if mode == "schedule" and not sched_date_arg and zernio.is_configured() and not hold_crosspost_until_winner:
+        pack_all_slots = bool(pack_cfg.get("all_slots"))
+        hybrid_skips_tt = bool(pack_cfg.get("enabled")) and "tiktok" in [str(x).lower() for x in (pack_cfg.get("skip_platforms") or [])]
+        daily_cap = max(1, int(brand_cfg.get("daily_target_count") or 5))
+        guard_platform = "tiktok"
+        if "tiktok" in disabled_platforms or (pack_all_slots and hybrid_skips_tt):
+            guard_platform = "youtube" if "youtube" in active_targets else (next(iter(active_targets.keys()), "youtube"))
+            incoming_count = daily_cap
+        else:
+            incoming_count = max(1, daily_cap - (1 if hybrid_skips_tt else 0))
+        open_date, _day_counts = zernio.find_next_open_schedule_date(
+            today_local,
+            platform=guard_platform,
+            max_per_day=daily_cap,
+            timezone_name=timezone_name,
+            slots_local_time=slots_local_time,
+            incoming_count=incoming_count,
+            min_lead_minutes=15,
+        )
+        if open_date != today_local:
+            schedule_collision_rolled_from = today_local.isoformat()
+        sched_date = open_date
+    elif same_day_export and not sched_date_arg:
+        sched_date = today_local
+    schedule_iso = build_scheduled_iso_times(
+        (brand_cfg.get("schedule") or {}).get("slots_local_time") or [],
+        run_date=sched_date,
+    )
     bsky = BlueskyAtprotoPublisher()
     publish_plans: list[dict[str, Any]] = []
     published_zernio_ids: list[str] = []
     published_bsky_uris: list[str] = []
+
+    pack_cfg = brand_cfg.get("native_handpost_pack") or {}
+    pack_enabled = bool(pack_cfg.get("enabled"))
+    pack_slot = int(pack_cfg.get("slot_index") or 1)
+    pack_all_slots = bool(pack_cfg.get("all_slots"))
+    pack_skip = {str(x).lower() for x in (pack_cfg.get("skip_platforms") or [])}
+    native_handpost_exports: list[dict[str, Any]] = []
+    dedupe_skipped_count = 0
+    dedupe_window_days = int((brand_cfg.get("schedule") or {}).get("dedupe_window_days") or 14)
+    dedupe_ledger_path = get_state_dir() / "zernio-queue-dedupe.json"
+
+    batch_craft_scores = [
+        float((c.get("roi_metadata") or {}).get("craft_score") or 0.0)
+        for c in daily_clips
+    ]
+    batch_avg_craft = round(sum(batch_craft_scores) / len(batch_craft_scores), 2) if batch_craft_scores else 0.0
+    batch_publish_blocked_reason: str | None = None
+    explicit_approved = bool((selected_vetting or {}).get("explicit_human_approval"))
+    if (
+        not args.dry_run
+        and vetting_enabled
+        and not explicit_approved
+        and batch_avg_craft < float(vcfg["min_batch_craft_score"])
+    ):
+        batch_publish_blocked_reason = (
+            f"avg_craft_score_below_floor:{batch_avg_craft}<{float(vcfg['min_batch_craft_score'])}"
+        )
 
     for idx, clip in enumerate(daily_clips):
         sched_at = schedule_iso[idx] if idx < len(schedule_iso) else None
@@ -447,7 +694,56 @@ def run_pipeline(args: argparse.Namespace) -> int:
             if idx < len(rendered_clips)
             else f"https://example.invalid/dry-run/slot-{clip['slot_index']:02d}.mp4"
         )
-        preview_targets = active_targets or {"tiktok": "DRY_RUN_TIKTOK_ACCOUNT", "instagram": "DRY_RUN_IG_ACCOUNT"}
+        clip_publish_ok = True
+        clip_quality_issues: list[str] = []
+        if batch_publish_blocked_reason:
+            clip_publish_ok = False
+            clip_quality_issues.append(batch_publish_blocked_reason)
+        elif not args.dry_run and vetting_enabled and not explicit_approved and idx < len(rendered_clips):
+            clip_publish_ok, clip_quality_issues = validate_rendered_clip_for_publish(
+                clip, rendered_clips[idx], brand_cfg
+            )
+
+        is_native_export_slot = pack_enabled and (
+            phone_override_on or bool(pack_cfg.get("export_all_slots")) or int(clip.get("slot_index") or 0) == pack_slot
+        )
+        skip_native_plats = pack_enabled and (pack_all_slots or is_native_export_slot)
+        clip_active_targets = {
+            k: v for k, v in active_targets.items()
+            if k.lower() not in disabled_platforms and (not skip_native_plats or k.lower() not in pack_skip)
+        }
+        native_pack_res = None
+        if is_native_export_slot:
+            export_day_iso = today_local.isoformat() if same_day_export else (sched_date.isoformat() if sched_date else None)
+            if clip_publish_ok or args.dry_run:
+                native_pack_res = export_native_handpost_pack(
+                    Path(video_ref) if idx < len(rendered_clips) else Path(f"/tmp/dry-run-slot-{clip['slot_index']}.mp4"),
+                    clip,
+                    brand_cfg,
+                    effective_date=export_day_iso,
+                    dry_run=args.dry_run,
+                )
+                if getattr(args, "tiktok_draft_inbox", False) and (clip_publish_ok or args.dry_run):
+                    tt_acct = str((pub_cfg.get("account_defaults") or {}).get("tiktok") or (pub_cfg.get("accounts") or {}).get("tiktok") or "").strip()
+                    if tt_acct and not tt_acct.startswith("${") and (args.dry_run or zernio.is_configured()):
+                        draft_res = zernio.send_to_tiktok_draft_inbox(
+                            Path(video_ref) if idx < len(rendered_clips) else Path(f"/tmp/dry-run-slot-{clip['slot_index']}.mp4"),
+                            account_id=tt_acct,
+                            caption=str(clip.get("caption_draft") or ""),
+                            brand_cfg=brand_cfg,
+                            dry_run=args.dry_run,
+                        )
+                        native_pack_res = {**native_pack_res, "tiktok_draft_inbox": draft_res}
+                native_handpost_exports.append({"slot_index": clip["slot_index"], **native_pack_res})
+            else:
+                native_pack_res = {"exported": False, "blocked_quality_floor": clip_quality_issues}
+
+        preview_targets = clip_active_targets or (
+            {
+                k: v for k, v in {"tiktok": "DRY_RUN_TIKTOK_ACCOUNT", "youtube": "DRY_RUN_YT_ACCOUNT"}.items()
+                if k.lower() not in disabled_platforms and (not skip_native_plats or k.lower() not in pack_skip)
+            }
+        )
         payload, warnings = build_multiplatform_payload(
             brand_cfg=brand_cfg,
             content=clip["caption_draft"],
@@ -494,13 +790,26 @@ def run_pipeline(args: argparse.Namespace) -> int:
             "bluesky_atproto_plan": bsky_plan,
         }
 
-        if not args.dry_run and zernio.is_configured() and active_targets and idx < len(rendered_clips):
+        if native_pack_res is not None:
+            action_result["native_handpost_pack"] = native_pack_res
+        if not clip_publish_ok:
+            action_result["publish_blocked_quality_floor"] = clip_quality_issues
+        if hold_crosspost_until_winner:
+            action_result["crosspost_held_for_phone_first"] = True
+        if (
+            clip_publish_ok
+            and not hold_crosspost_until_winner
+            and not args.dry_run
+            and zernio.is_configured()
+            and clip_active_targets
+            and idx < len(rendered_clips)
+        ):
             uploaded = zernio.upload_media(Path(rendered_clips[idx]["output"]))
             live_payload, live_warnings = build_multiplatform_payload(
                 brand_cfg=brand_cfg,
                 content=clip["caption_draft"],
                 video_url=uploaded["url"],
-                targets=active_targets,
+                targets=clip_active_targets,
                 title=clip["hook"]["onscreen_headline"],
                 tags=[h.lstrip("#") for h in clip.get("hashtags") or []],
                 flagship_youtube_url=flagship_url,
@@ -511,13 +820,44 @@ def run_pipeline(args: argparse.Namespace) -> int:
                 mode=mode,
                 scheduled_for=sched_at if mode == "schedule" else None,
                 timezone=timezone_name,
+                disabled_platforms=disabled_platforms,
+                dedupe_against=existing_zernio_posts,
+                dedupe_ledger_path=dedupe_ledger_path,
+                dedupe_window_days=dedupe_window_days,
+                media_sha256=str(uploaded.get("sha256") or "") or None,
+                title=clip["hook"]["onscreen_headline"],
             )
+            if res.get("aborted") == "duplicate_in_queue":
+                dedupe_skipped_count += 1
             action_result["zernio_result"] = {**res, "roi_metadata": clip_roi}
             action_result["warnings"] = live_warnings
             if res.get("post_id"):
                 published_zernio_ids.append(str(res["post_id"]))
 
         publish_plans.append(action_result)
+
+    same_day_automation_yield: dict[str, Any] | None = None
+    if (
+        phone_override_on
+        and bool(override_cfg.get("yield_today_zernio_automation_on_drop", True))
+        and not args.dry_run
+        and zernio.is_configured()
+        and any(e.get("exported") for e in native_handpost_exports)
+    ):
+        brand_acct_ids = {
+            str(v).strip()
+            for v in list((pub_cfg.get("accounts") or {}).values()) + list((pub_cfg.get("account_defaults") or {}).values())
+            if str(v or "").strip() and not str(v).startswith("${")
+        }
+        bdir_raw = os.environ.get(str(override_cfg.get("yield_backup_dir_env") or "").strip(), "").strip() or override_cfg.get("yield_backup_dir")
+        same_day_automation_yield = zernio.yield_automation_for_date(
+            today_local,
+            brand_account_ids=brand_acct_ids,
+            platforms=override_cfg.get("yield_platforms"),
+            timezone_name=timezone_name,
+            backup_dir=Path(str(bdir_raw)).expanduser() if bdir_raw else (get_state_dir() / "yielded-automation"),
+            dry_run=False,
+        )
 
     if not args.dry_run and selected_asset:
         ap_uuid = str(selected_asset.get("apple_photos_uuid") or "")
@@ -610,10 +950,45 @@ def run_pipeline(args: argparse.Namespace) -> int:
         "broll_plans": broll_plans,
         "rendered_clips": rendered_clips,
         "publish_plans": publish_plans,
+        "disabled_platforms": sorted(disabled_platforms),
+        "dedupe_skipped_count": dedupe_skipped_count,
         "published_zernio_post_ids": published_zernio_ids,
         "published_bluesky_uris": published_bsky_uris,
         "undo_command": f"python3 pipeline/run_daily.py --undo {run_id}",
     }
+    receipt["content_vetting"] = {
+        "enabled": vetting_enabled,
+        "selected": selected_vetting,
+        "rejected_count": len(vetting_rejected_candidates),
+        "rejected_candidates": vetting_rejected_candidates,
+        "batch_publish_blocked_reason": batch_publish_blocked_reason,
+    }
+    if phone_override_on:
+        receipt["phone_override_mode"] = {
+            "enabled": True,
+            "cadence_mode": override_cfg.get("cadence_mode", "drop_driven_same_day"),
+            "same_day_export": same_day_export,
+            "hold_crosspost_until_phone_winner": hold_crosspost_until_winner,
+            "same_day_automation_yield": same_day_automation_yield,
+        }
+    if native_handpost_exports:
+        receipt["native_handpost_exports"] = native_handpost_exports
+    if schedule_collision_rolled_from:
+        receipt["schedule_collision_rolled_from"] = schedule_collision_rolled_from
+        receipt["schedule_effective_date"] = sched_date.isoformat() if sched_date else None
+    sidecar_path = None
+    if not args.dry_run:
+        sidecar_path = write_loop_roi_sidecar(
+            run_id,
+            brand_cfg,
+            source_origin=source_origin,
+            resolved_loops=resolved_loops,
+            daily_clips=daily_clips,
+            rendered_clips=rendered_clips,
+            publish_plans=publish_plans,
+        )
+        if sidecar_path:
+            receipt["loop_roi_sidecar_path"] = str(sidecar_path)
     receipt_file = run_dir / "receipt.json"
     write_json_atomic(receipt_file, receipt)
 
@@ -654,12 +1029,114 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true", help="Run full planning pipeline without spending credits or posting")
     parser.add_argument("--draft", action="store_true", help="Create Zernio drafts (safe default when not --dry-run)")
     parser.add_argument("--schedule", action="store_true", help="Schedule posts to configured Zernio time slots")
+    parser.add_argument("--schedule-date", default="", help="Optional YYYY-MM-DD local date for --schedule slots (defaults to today)")
     parser.add_argument("--flagship-youtube", action="store_true", help="Build 16:9 flagship YouTube hub before slicing shorts")
     parser.add_argument("--input", default="", help="Optional explicit local video file or .cap bundle path")
     parser.add_argument("--loops", type=int, choices=[1, 2, 3], default=None, help="Refinement loop tier (1|2|3) recorded in ROI metadata")
     parser.add_argument("--trend-brief", default="", help="Optional path to daily trend-bridge JSON (overrides TREND_BRIEF_JSON)")
+    parser.add_argument("--skip-vetting", action="store_true", help="Manual override to bypass pre-ingest content-intent vetting gate")
+    parser.add_argument("--force-crosspost", action="store_true", help="Override phone-first crosspost hold and schedule non-TikTok platforms on Zernio")
+    parser.add_argument("--tiktok-draft-inbox", action="store_true", help="Also push clean vertical clip(s) directly to creator TikTok mobile app Inbox (tiktokSettings.draft=true)")
+    parser.add_argument("--yield-today", action="store_true", help="Yield/cancel today's scheduled Zernio automation posts for this brand (with lossless undo backup)")
+    parser.add_argument("--has-new-candidates", action="store_true", help="Fast read-only check: exit 0 if any un-audited, un-rejected video is waiting, exit 10 otherwise")
+    parser.add_argument("--include-backlog", action="store_true", help="Allow older archive videos (> fresh_drop_max_age_hours) in drop-driven phone-override mode")
     parser.add_argument("--undo", default="", metavar="RUN_ID", help="One-step rollback for a prior run ID")
     return parser
+
+
+
+def _is_fresh_drop_candidate(
+    asset: dict[str, Any],
+    brand_cfg: dict[str, Any],
+    *,
+    now_utc: dt.datetime | None = None,
+    include_backlog: bool = False,
+) -> tuple[bool, str | None]:
+    """In drop-driven phone-override mode, only process fresh drops (<= fresh_drop_max_age_hours)
+    or videos explicitly placed in `Approved for TikTok` so old archive clips never flood the phone."""
+    if include_backlog or asset.get("in_approved_album"):
+        return True, None
+    override_cfg = ((brand_cfg.get("native_handpost_pack") or {}).get("phone_override_mode") or {})
+    if not bool(override_cfg.get("enabled")):
+        return True, None
+    max_hours = float(override_cfg.get("fresh_drop_max_age_hours") or 0)
+    if max_hours <= 0:
+        return True, None
+    now_dt = now_utc or dt.datetime.now(dt.timezone.utc)
+    ref_ts: float | None = None
+    for key in ("added_at", "created_at"):
+        raw = str(asset.get(key) or "").strip()
+        if raw:
+            try:
+                parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
+                if parsed.tzinfo is None:
+                    parsed = parsed.replace(tzinfo=dt.timezone.utc)
+                ref_ts = max(ref_ts or 0.0, parsed.timestamp())
+            except ValueError:
+                pass
+    if ref_ts is None and asset.get("mtime"):
+        try:
+            ref_ts = float(asset["mtime"])
+        except (TypeError, ValueError):
+            ref_ts = None
+    if ref_ts is None:
+        return True, None
+    age_hours = (now_dt.timestamp() - ref_ts) / 3600.0
+    if age_hours > max_hours:
+        return False, f"stale_outside_fresh_drop_window:{age_hours:.1f}h>{max_hours:.0f}h"
+    return True, None
+
+
+def run_yield_today(brand_id: str, *, dry_run: bool = False) -> int:
+    from zoneinfo import ZoneInfo
+
+    load_dotenv()
+    brand_cfg = load_brand_config(brand_id)
+    tz_name = str(brand_cfg.get("timezone") or "America/Denver")
+    today_local = dt.datetime.now(ZoneInfo(tz_name)).date()
+    pub_cfg = brand_cfg.get("publishing") or {}
+    override_cfg = ((brand_cfg.get("native_handpost_pack") or {}).get("phone_override_mode") or {})
+    brand_acct_ids = {
+        str(v).strip()
+        for v in list((pub_cfg.get("accounts") or {}).values()) + list((pub_cfg.get("account_defaults") or {}).values())
+        if str(v or "").strip() and not str(v).startswith("${")
+    }
+    bdir_raw = os.environ.get(str(override_cfg.get("yield_backup_dir_env") or "").strip(), "").strip() or override_cfg.get("yield_backup_dir")
+    zc = ZernioClient()
+    res = zc.yield_automation_for_date(
+        today_local,
+        brand_account_ids=brand_acct_ids,
+        platforms=override_cfg.get("yield_platforms"),
+        timezone_name=tz_name,
+        backup_dir=Path(str(bdir_raw)).expanduser() if bdir_raw else (get_state_dir() / "yielded-automation"),
+        dry_run=dry_run,
+    )
+    print(json.dumps(res, indent=2))
+    return 0 if res.get("ok") else 1
+
+
+def run_has_new_candidates(brand_id: str) -> int:
+    load_dotenv()
+    brand_cfg = load_brand_config(brand_id)
+    ledger = ProcessedLedger()
+    vet_ledger = VettingLedger()
+    photos_scan = scan_apple_photos(brand_cfg, ledger=ledger, dry_run=True)
+    local_scan = scan_local_and_cap(brand_cfg, probe=False)
+    waiting: list[dict[str, Any]] = []
+    for asset in list(photos_scan.get("assets") or []) + list(local_scan.get("assets") or []):
+        is_fresh, _ = _is_fresh_drop_candidate(asset, brand_cfg, include_backlog=False)
+        if not is_fresh:
+            continue
+        sha = str(asset.get("sha256") or "")
+        ap_uuid = str(asset.get("apple_photos_uuid") or "")
+        in_approved = bool(asset.get("in_approved_album"))
+        if not in_approved and ledger.has_asset(sha256_hex=sha, apple_photos_uuid=ap_uuid, brand_id=brand_id):
+            continue
+        if not in_approved and vet_ledger.is_rejected_or_held(apple_photos_uuid=ap_uuid or None, sha256=sha or None, brand_id=brand_id):
+            continue
+        waiting.append({"filename": asset.get("original_filename") or asset.get("name"), "source_kind": asset.get("source_kind")})
+    print(json.dumps({"has_new": bool(waiting), "count": len(waiting), "next": waiting[:5]}))
+    return 0 if waiting else 10
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -672,6 +1149,10 @@ def main(argv: list[str] | None = None) -> int:
         return run_doctor(args.brand if "--brand" in (argv or sys.argv[1:]) else None)
     if args.undo:
         return run_undo(args.undo)
+    if args.yield_today:
+        return run_yield_today(args.brand, dry_run=args.dry_run)
+    if args.has_new_candidates:
+        return run_has_new_candidates(args.brand)
     return run_pipeline(args)
 
 

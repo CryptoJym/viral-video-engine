@@ -1,6 +1,6 @@
 {
   "brand_id": "camille-momtok",
-  "display_name": "Camille Munday — Anti-Aesthetic MomTok",
+  "display_name": "Camille Munday \u2014 Anti-Aesthetic MomTok",
   "handle": "@camille_munday",
   "tagline": "Effortlessly real, zero-friction MomTok polish.",
   "website": "https://linktr.ee/Camillemunday",
@@ -23,6 +23,7 @@
   },
   "ingest": {
     "local_dirs": [
+      "./inbox/camille",
       "./inbox"
     ],
     "cap_recordings_dir": "",
@@ -191,7 +192,10 @@
       "hate",
       "ugly",
       "drama"
-    ]
+    ],
+    "require_paid_key": false,
+    "local_questions_file": "inbox/camille/viewer-questions.txt",
+    "fallback_questions_file": "brands/camille-momtok/viewer-questions.example.txt"
   },
   "formats": [
     {
@@ -256,7 +260,7 @@
     }
   ],
   "publishing": {
-    "provider": "zernio",
+    "provider": "organic_local_handpost",
     "public_post_requires_approval": true,
     "flagship_youtube_first": false,
     "made_with_ai_disclosure": false,
@@ -268,8 +272,6 @@
       "voice": "1 casual warm self-deprecating sentence, 1-2 natural emojis, zero corporate jargon, zero em-dashes"
     },
     "accounts": {
-      "tiktok": "${ZERNIO_ACCOUNT_TIKTOK}",
-      "instagram": "${ZERNIO_ACCOUNT_INSTAGRAM}",
       "youtube": "${ZERNIO_ACCOUNT_YOUTUBE}"
     },
     "tiktok_settings": {
@@ -297,6 +299,60 @@
         "Drop recs below",
         "Linked in LTK"
       ]
+    },
+    "disabled_platforms": [
+      "tiktok",
+      "instagram",
+      "threads"
+    ],
+    "api_scheduling_disabled_reason": "TikTok and Instagram throttle third-party scheduling APIs and TikTok Shop strips yellow-basket product anchors on API-flagged posts; deliver via organic browser-direct upload or native phone draft pack.",
+    "organic_delivery": {
+      "mode": "native_handpost_pack_and_browser_draft",
+      "desktop_browser_upload_urls": {
+        "tiktok": "https://www.tiktok.com/tiktokstudio/upload",
+        "instagram": "https://www.instagram.com/"
+      },
+      "tiktok_shop_mobile_draft_flow": {
+        "enabled": true,
+        "reason": "TikTok Shop yellow-basket affiliate product-link tagging is mobile-first and API-scheduled posts lose product anchors; stage edited clips into iCloud Apple Photos album and Ready-to-Post folder so Camille/Sam tap Add Link -> Product in 10 seconds.",
+        "steps": [
+          "Open TikTok mobile app -> tap + -> select clip from 'Ready to Post - Camille' album (or Drafts).",
+          "Copy caption & hashtags from matching *-CAPTION.txt.",
+          "Tap Add Link -> Product -> attach TikTok Shop affiliate item (or Save to Drafts for later).",
+          "For non-Shop organic uploads on desktop, upload directly via https://www.tiktok.com/tiktokstudio/upload."
+        ]
+      }
+    }
+  },
+  "style_training": {
+    "enabled": true,
+    "reference_videos_dir": "inbox/camille/reference-top-videos",
+    "profile_output": "state/camille-momtok/style-profile.json",
+    "less_is_more_bias": true,
+    "target_reference_count": 10
+  },
+  "analytics_feedback": {
+    "enabled": true,
+    "ledger_path": "state/camille-momtok/analytics-feedback.json",
+    "top_tenth_percentile": 90,
+    "hit_multiplier": 10.0
+  },
+  "native_handpost_pack": {
+    "enabled": true,
+    "slot_index": 1,
+    "all_slots": true,
+    "export_all_slots": true,
+    "skip_platforms": [
+      "tiktok",
+      "instagram"
+    ],
+    "export_dir": "~/Pictures/Ready-to-Post-Camille",
+    "apple_photos_album": "Ready to Post - Camille",
+    "tiktok_shop_draft_prompt": true,
+    "pilot": {
+      "enabled": true,
+      "pilot_dir_env": "CAMILLE_PILOT_DIR",
+      "pilot_dir": "~/viral-video-engine/state/camille-pilot"
     }
   }
 }

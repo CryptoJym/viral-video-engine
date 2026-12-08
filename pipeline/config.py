@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
+import subprocess
 import tempfile
 from pathlib import Path
 from typing import Any
@@ -60,6 +62,22 @@ def expand_env_placeholders(obj: Any) -> Any:
     return obj
 
 
+def get_secret(env_var: str, secret_name: str, project: str) -> str:
+    """Return an injected secret or read it into process memory from Infisical."""
+    if value := os.environ.get(env_var, "").strip():
+        return value
+    helper = shutil.which("infisical-secret") or (Path.home() / "bin/infisical-secret")
+    try:
+        result = subprocess.run(
+            [str(helper), secret_name, "--project", project],
+            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+            timeout=40, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+    return result.stdout.strip() if result.returncode == 0 else ""
+
+
 def resolve_path(raw: str | Path, *, base: Path | None = None) -> Path:
     """Expand `~` and environment variables, resolving relative paths against repo root."""
     expanded = os.path.expandvars(str(raw))
@@ -91,6 +109,11 @@ def load_brand_config(brand_id: str) -> dict[str, Any]:
         )
     raw = json.loads(brand_path.read_text(encoding="utf-8"))
     cfg = expand_env_placeholders(raw)
+    publishing = cfg.get("publishing") or {}
+    if defaults := publishing.get("account_defaults"):
+        accounts = publishing.setdefault("accounts", {})
+        for platform, account_id in defaults.items():
+            accounts[platform] = accounts.get(platform) or account_id
     cfg["_brand_dir"] = str(brand_path.parent)
     cfg["_brand_file"] = str(brand_path)
     return cfg

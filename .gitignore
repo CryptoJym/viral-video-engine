@@ -48,3 +48,8 @@ tmp/
 *.swo
 logs/
 *.log
+pipeline/bin/vision-frame-gate
+
+._*
+
+uv.lock

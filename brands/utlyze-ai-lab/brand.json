@@ -1,0 +1,65 @@
+{
+  "brand_id": "utlyze-ai-lab",
+  "display_name": "Utlyze AI Lab",
+  "handle": "@utlyzelabs",
+  "website": "https://www.utlyze.com/",
+  "timezone": "America/Denver",
+  "stream": "ai_lab",
+  "utm_campaign_prefix": "ai_lab",
+  "made_with_ai_disclosure": true,
+  "persona": "Utlyze AI Ops Host",
+  "min_daily_posts": 5,
+  "publish_mode": "schedule",
+  "protected_main_account_ids": [
+    "6a5fb568542d8bc5a695eda5",
+    "6a1744fd2b2567671a510f33",
+    "6a9472ef77555aae01171e42",
+    "6aa31bd3726ebfe037d620f1",
+    "6a170d822b2567671a4d80dd",
+    "6a9476fd77555aae01183eec"
+  ],
+  "publishing": {
+    "provider": "zernio",
+    "public_post_requires_approval": true,
+    "made_with_ai_disclosure": true,
+    "footer": "Made with AI at Utlyze.",
+    "hashtags": [
+      "#Utlyze"
+    ],
+    "funnel_cta": {
+      "youtube_handle": "@utlyzelabs",
+      "domain": "utlyze.com"
+    },
+    "lab_accounts": {
+      "youtube": "6b01ed4d32b91e9d9cd4970b",
+      "instagram": "6b01fe7e39203c233f09ab00",
+      "threads": "6b0216b6661d9e30257cb23d",
+      "tiktok": "${ZERNIO_LAB_TIKTOK}",
+      "twitter": "${ZERNIO_LAB_X}"
+    }
+  },
+  "base_video_retune": {
+    "channels": [
+      "youtube",
+      "instagram",
+      "threads",
+      "tiktok",
+      "twitter"
+    ],
+    "max_base_videos": 2,
+    "base_size": [
+      1080,
+      1920
+    ],
+    "base_mode": "programmatic",
+    "avatar_template": "brands/utlyze-ai-lab/default-host.png",
+    "sunra_model": "veed-fabric-1.0",
+    "paid_generation": false,
+    "schedule_lead_minutes": 15,
+    "schedule_spacing_minutes": 45
+  },
+  "messaging": {
+    "primary_cta": "Team Builder",
+    "landing_page": "https://www.utlyze.com/"
+  }
+}

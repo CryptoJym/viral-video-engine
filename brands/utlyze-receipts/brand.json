@@ -1,6 +1,9 @@
 {
   "brand_id": "utlyze-receipts",
-  "display_name": "Utlyze — Receipts",
+  "stream": "human_main",
+  "human_only": true,
+  "utm_campaign_prefix": "receipts",
+  "display_name": "Utlyze \u2014 Receipts",
   "handle": "@utlyzelabs",
   "founder_handle": "@of1ai",
   "tagline": "Every video is a receipt. Real screens, real numbers, real builds.",
@@ -26,7 +29,9 @@
       "16:30",
       "18:30",
       "20:30"
-    ]
+    ],
+    "dedupe_window_days": 14,
+    "winner_only_syndication": true
   },
   "quality_loops": {
     "default_loop_count": 3,
@@ -35,7 +40,8 @@
       "P0_cut_silence_redact_loudnorm",
       "P1_hook_captions_safezones_pacing",
       "P2_visual_polish_trend_bridge_qa"
-    ]
+    ],
+    "loop3_multimodal_editorial_review": true
   },
   "ingest": {
     "local_dirs": [
@@ -50,14 +56,20 @@
       "intake_album": "Recent Recordings",
       "audited_album": "Already Audited Recordings",
       "lookback_days": 7,
-      "min_duration_sec": 5.0,
+      "min_duration_sec": 20.0,
       "exclude_albums": [
         "Family",
         "Private",
-        "Personal"
+        "Personal",
+        "Ready to Post - TikTok",
+        "Vetting Rejected - Not for Social",
+        "Needs Review - Social",
+        "Internal Ops",
+        "Diagnostics"
       ],
       "auto_add_discovered_to_intake": true,
-      "prefer_osxphotos": true
+      "prefer_osxphotos": true,
+      "approved_album": "Approved for TikTok"
     },
     "google_drive_remotes_env": "GDRIVE_RCLONE_REMOTES",
     "google_drive_remotes": [],
@@ -72,7 +84,9 @@
       ".recovery-*",
       ".upload-locks",
       "*.tmp",
-      "*.part"
+      "*.part",
+      "sunra",
+      "media-*"
     ],
     "transcription_hints": [
       "Utlyze",
@@ -142,6 +156,23 @@
         1.12
       ],
       "cursor_click_zoom_factor": 2.2
+    },
+    "organic_subtitle_style": {
+      "enabled": true,
+      "style": "subtle_organic",
+      "font_size_px": 46,
+      "words_per_cue": 5,
+      "y_center": 1525,
+      "box_pill": false,
+      "text_alpha": 242,
+      "shadow_alpha": 165,
+      "stroke_width": 2,
+      "banned_visuals": [
+        "dark_kallaway_boxes",
+        "hormozi_bouncing_karaoke",
+        "heavy_animations",
+        "corporate_black_bars"
+      ]
     }
   },
   "safe_zones": {
@@ -265,43 +296,43 @@
     {
       "id": "MYTH",
       "name": "Myth-buster",
-      "badge": "MYTH ✕",
+      "badge": "MYTH \u2715",
       "accent": "#FF5A36",
-      "min_sec": 20,
-      "max_sec": 35,
+      "min_sec": 60,
+      "max_sec": 150,
       "shape": "false belief -> ember strike -> cobalt receipt -> one-line rule",
       "silence_trim_bypass": false,
-      "save_line": "Save the rule →"
+      "save_line": "Save the rule \u2192"
     },
     {
       "id": "HOW",
       "name": "60-second tactical",
-      "badge": "HOW ▸",
+      "badge": "HOW \u25b8",
       "accent": "#3B7BFF",
-      "min_sec": 45,
-      "max_sec": 60,
+      "min_sec": 60,
+      "max_sec": 135,
       "shape": "outcome promise -> 3 concrete steps on screen -> SaveCard",
       "silence_trim_bypass": false,
-      "save_line": "3 steps · save this"
+      "save_line": "3 steps \u00b7 save this"
     },
     {
       "id": "PROOF",
       "name": "Live proof / screen demo",
-      "badge": "PROOF ●",
+      "badge": "PROOF \u25cf",
       "accent": "#3B7BFF",
-      "min_sec": 30,
-      "max_sec": 45,
+      "min_sec": 55,
+      "max_sec": 120,
       "shape": "measured number first -> redacted 4K screen proof -> operator takeaway",
       "silence_trim_bypass": false,
-      "save_line": "The numbers →"
+      "save_line": "The numbers \u2192"
     },
     {
       "id": "FRAME",
       "name": "Framework breakdown",
-      "badge": "FRAME ▦",
+      "badge": "FRAME \u25a6",
       "accent": "#F4F6F9",
-      "min_sec": 45,
-      "max_sec": 75,
+      "min_sec": 65,
+      "max_sec": 140,
       "shape": "name the system -> build 3-5 cell grid -> SaveCard",
       "silence_trim_bypass": false,
       "save_line": "Checklist inside"
@@ -309,13 +340,13 @@
     {
       "id": "LESSON",
       "name": "Contrarian builder lesson",
-      "badge": "LESSON ↺",
+      "badge": "LESSON \u21ba",
       "accent": "#FF5A36",
-      "min_sec": 30,
-      "max_sec": 50,
+      "min_sec": 55,
+      "max_sec": 130,
       "shape": "confession or surprise -> what changed in production -> concrete lesson",
       "silence_trim_bypass": false,
-      "save_line": "Read the receipt →"
+      "save_line": "Read the receipt \u2192"
     }
   ],
   "hook_rules": {
@@ -337,16 +368,16 @@
     "flagship_youtube_first": true,
     "youtube_category_id": "28",
     "youtube_default_visibility": "unlisted",
-    "made_with_ai_disclosure": true,
-    "footer": "Made with AI at Utlyze",
+    "made_with_ai_disclosure": false,
+    "footer": "",
     "accounts": {
       "youtube": "${ZERNIO_ACCOUNT_YOUTUBE}",
       "tiktok": "${ZERNIO_ACCOUNT_TIKTOK}",
-      "instagram": "${ZERNIO_ACCOUNT_INSTAGRAM}",
       "twitter": "${ZERNIO_ACCOUNT_X}",
-      "bluesky": "${ZERNIO_ACCOUNT_BLUESKY}",
       "linkedin": "${ZERNIO_ACCOUNT_LINKEDIN}",
-      "threads": "${ZERNIO_ACCOUNT_THREADS}"
+      "linkedin_company": "${ZERNIO_ACCOUNT_LINKEDIN_COMPANY}",
+      "facebook": "${ZERNIO_ACCOUNT_FACEBOOK}",
+      "instagram": "${ZERNIO_ACCOUNT_INSTAGRAM}"
     },
     "tiktok_settings": {
       "privacy_level": "PUBLIC_TO_EVERYONE",
@@ -354,10 +385,14 @@
       "allow_duet": true,
       "allow_stitch": true,
       "content_preview_confirmed": true,
-      "express_consent_given": true
+      "express_consent_given": true,
+      "draft": true
     },
     "instagram_settings": {
-      "shareToFeed": true
+      "shareToFeed": true,
+      "trial_reel": true,
+      "trial_graduation_strategy": "SS_PERFORMANCE",
+      "dm_keyword": "PIPELINE"
     },
     "x_thread_policy": {
       "zero_links_in_post_1": true,
@@ -380,11 +415,115 @@
       "#buildinpublic"
     ],
     "funnel_cta": {
-      "youtube_handle": "@utlyzelabs",
+      "youtube_handle": "@utlyzeit",
       "brand_youtube_handle": "@utlyzeit",
       "domain": "utlyze.com",
       "repo_url": "https://github.com/CryptoJym/viral-video-engine",
       "ig_comment_keyword": "PIPELINE"
+    },
+    "account_defaults": {
+      "tiktok": "6a5fb568542d8bc5a695eda5",
+      "youtube": "6a1744fd2b2567671a510f33",
+      "twitter": "6a9472ef77555aae01171e42",
+      "linkedin": "6aa31bd3726ebfe037d620f1",
+      "linkedin_company": "6a170d822b2567671a4d80dd",
+      "facebook": "6a9476fd77555aae01183eec"
+    },
+    "disabled_platforms": [
+      "tiktok",
+      "threads"
+    ],
+    "caption_style": "authentic_short",
+    "strip_urls_on_short_form": true
+  },
+  "min_daily_posts": 5,
+  "base_video_retune": {
+    "channels": [
+      "tiktok",
+      "youtube",
+      "instagram",
+      "twitter",
+      "linkedin"
+    ],
+    "max_base_videos": 2,
+    "base_size": [
+      1080,
+      1920
+    ],
+    "base_mode": "raw",
+    "paid_generation": false,
+    "infisical_project": "",
+    "schedule_lead_minutes": 15,
+    "schedule_spacing_minutes": 45
+  },
+  "messaging": {
+    "primary_cta": "Team Builder",
+    "landing_page": "https://www.utlyze.com/",
+    "hourly_rate_usd": 465,
+    "minimum_hours": 5,
+    "monthly_range_usd": [
+      5000,
+      15000
+    ],
+    "monthly_upper_open_ended": true
+  },
+  "native_handpost_pack": {
+    "enabled": true,
+    "slot_index": 1,
+    "skip_platforms": [
+      "tiktok"
+    ],
+    "export_dir": "~/Pictures/Ready-to-Post-TikTok",
+    "apple_photos_album": "Ready to Post - TikTok",
+    "all_slots": true,
+    "pilot": {
+      "enabled": true,
+      "start_date": "2026-12-08",
+      "end_date": "2026-12-21",
+      "takes_per_week": 3,
+      "pilot_dir": "~/viral-video-engine/state/pilot",
+      "winner_only_syndication": true,
+      "hit_multiplier": 10.0,
+      "top_tenth_threshold_percentile": 90,
+      "cadence_mode": "drop_driven_same_day",
+      "pilot_dir_env": "UTLYZE_PILOT_DIR"
+    },
+    "phone_override_mode": {
+      "enabled": true,
+      "cadence_mode": "drop_driven_same_day",
+      "same_day_export": true,
+      "no_future_timeline": true,
+      "hold_crosspost_until_phone_winner": true,
+      "adaptive_clip_count_from_duration": true,
+      "yield_today_zernio_automation_on_drop": true,
+      "yield_platforms": [
+        "tiktok",
+        "youtube",
+        "twitter",
+        "linkedin",
+        "facebook"
+      ],
+      "yield_backup_dir": "~/viral-video-engine/state/yielded-automation",
+      "fresh_drop_max_age_hours": 36,
+      "yield_backup_dir_env": "UTLYZE_YIELD_BACKUP_DIR"
     }
+  },
+  "content_vetting": {
+    "enabled": true,
+    "fail_closed": true,
+    "ollama_url": "http://127.0.0.1:11434/api/chat",
+    "ollama_model": "qwen3.8:27b-mlx",
+    "ollama_timeout_sec": 60,
+    "min_confidence": 0.75,
+    "min_wpm": 48.0,
+    "min_words": 30,
+    "min_luma": 22.0,
+    "min_visible_frame_ratio": 0.34,
+    "min_clip_duration_sec": 15.0,
+    "min_clip_words": 25,
+    "min_batch_craft_score": 6.0,
+    "sample_audio_sec": 90,
+    "rejected_album": "Vetting Rejected - Not for Social",
+    "review_album": "Needs Review - Social"
   }
 }

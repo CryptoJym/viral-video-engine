@@ -38,9 +38,19 @@ CORE_DATA_EPOCH = dt.datetime(2001, 1, 1, tzinfo=dt.timezone.utc)
 DEFAULT_LIBRARY_PATH = "~/Pictures/Photos Library.photoslibrary"
 DEFAULT_INTAKE_ALBUM = "Recent Recordings"
 DEFAULT_AUDITED_ALBUM = "Already Audited Recordings"
-DEFAULT_EXCLUDE_ALBUMS = ("Family", "Private", "Personal")
+DEFAULT_APPROVED_ALBUM = "Approved for TikTok"
+DEFAULT_EXCLUDE_ALBUMS = (
+    "Family",
+    "Private",
+    "Personal",
+    "Ready to Post - TikTok",
+    "Vetting Rejected - Not for Social",
+    "Needs Review - Social",
+    "Internal Ops",
+    "Diagnostics",
+)
 DEFAULT_LOOKBACK_DAYS = 7
-DEFAULT_MIN_DURATION_SEC = 5.0
+DEFAULT_MIN_DURATION_SEC = 20.0
 
 _JOIN_TABLE_RE = re.compile(r"^Z_\d+ASSETS$")
 _ALBUM_COL_RE = re.compile(r"^Z_\d+ALBUMS$")
@@ -106,6 +116,11 @@ def _photos_config(brand_cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         "library_path": resolve_path(library_raw),
         "intake_album": intake_album,
         "audited_album": audited_album,
+        "approved_album": str(
+            os.environ.get("APPLE_PHOTOS_APPROVED_ALBUM", "").strip()
+            or cfg.get("approved_album")
+            or DEFAULT_APPROVED_ALBUM
+        ),
         "lookback_days": max(1, lookback_days),
         "exclude_albums": exclude_albums,
         "min_duration_sec": max(0.0, min_duration_sec),
@@ -358,7 +373,8 @@ def scan_apple_photos(
 
     intake_album = cfg["intake_album"]
     audited_album = cfg["audited_album"]
-    exclude_lower = {a.lower() for a in cfg["exclude_albums"]}
+    approved_album = cfg["approved_album"]
+    exclude_lower = {a.lower() for a in cfg["exclude_albums"]} | {a.lower() for a in DEFAULT_EXCLUDE_ALBUMS}
     lookback_days = cfg["lookback_days"]
     min_dur = cfg["min_duration_sec"]
     cutoff_utc = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=lookback_days)
@@ -380,6 +396,7 @@ def scan_apple_photos(
         album_id_to_title: dict[int, str] = {}
         intake_album_ids: set[int] = set()
         audited_album_ids: set[int] = set()
+        approved_album_ids: set[int] = set()
         excluded_album_ids: dict[int, str] = {}
 
         for row in album_rows:
@@ -391,6 +408,8 @@ def scan_apple_photos(
                 intake_album_ids.add(pk)
             if low == audited_album.lower():
                 audited_album_ids.add(pk)
+            if low == approved_album.lower():
+                approved_album_ids.add(pk)
             if low in exclude_lower:
                 excluded_album_ids[pk] = title
 
@@ -443,6 +462,7 @@ def scan_apple_photos(
             album_names = sorted({album_id_to_title[aid] for aid in member_album_ids if aid in album_id_to_title})
             in_intake = bool(member_album_ids & intake_album_ids)
             in_audited = bool(member_album_ids & audited_album_ids)
+            in_approved = bool(member_album_ids & approved_album_ids)
             excluded_hits = [excluded_album_ids[aid] for aid in member_album_ids if aid in excluded_album_ids]
 
             if in_intake:
@@ -459,15 +479,15 @@ def scan_apple_photos(
                 (created_dt and created_dt >= cutoff_utc) or (added_dt and added_dt >= cutoff_utc)
             )
 
-            # Only consider items either explicitly in `Recent Recordings` or within lookback window
-            if not in_intake and not is_recent:
+            # Only consider items in `Approved for TikTok`, `Recent Recordings`, or within lookback window
+            if not in_approved and not in_intake and not is_recent:
                 continue
 
             if in_audited:
                 skipped.append({"uuid": uuid, "filename": orig_name, "reason": "already_audited_album"})
                 continue
 
-            if excluded_hits:
+            if excluded_hits and not in_approved:
                 skipped.append(
                     {
                         "uuid": uuid,
@@ -529,6 +549,7 @@ def scan_apple_photos(
                     "height": int(row["ZHEIGHT"]) if row["ZHEIGHT"] else None,
                     "fps": None,
                     "in_intake_album": in_intake,
+                "in_approved_album": in_approved,
                     "needs_intake_album_add": needs_intake_add,
                     "albums": album_names,
                     "segments": [],
@@ -824,3 +845,20 @@ def check_apple_photos_status(brand_cfg: dict[str, Any] | None = None) -> dict[s
     else:
         status["db_readable"] = False
     return status
+
+
+def tag_asset_album(
+    apple_photos_uuid: str,
+    album_name: str,
+    *,
+    dry_run: bool = False,
+) -> dict[str, Any]:
+    """Non-destructively add an Apple Photos video to a named album (e.g. Vetting Rejected / Needs Review)."""
+    clean_uuid = str(apple_photos_uuid or "").strip()
+    clean_album = str(album_name or "").strip()
+    if not clean_uuid or not clean_album:
+        return {"ok": False, "error": "missing_uuid_or_album"}
+    if dry_run:
+        return {"ok": True, "dry_run": True, "album": clean_album, "apple_photos_uuid": clean_uuid}
+    res = add_assets_to_album([clean_uuid], clean_album, dry_run=False)
+    return {**res, "apple_photos_uuid": clean_uuid}

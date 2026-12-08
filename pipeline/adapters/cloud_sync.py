@@ -412,7 +412,53 @@ def mine_apify_comments(brand_cfg: dict[str, Any], *, dry_run: bool = False) -> 
     triggers = [t.lower() for t in (miner.get("question_triggers") or ["?"])]
     excludes = [t.lower() for t in (miner.get("exclude_toxic_terms") or [])]
 
+    def _load_local_questions() -> list[dict[str, str]]:
+        repo_root = Path(__file__).resolve().parent.parent.parent
+        candidates = [miner.get("local_questions_file"), miner.get("fallback_questions_file")]
+        for raw_rel in candidates:
+            if not raw_rel:
+                continue
+            qpath = Path(str(raw_rel)).expanduser()
+            if not qpath.is_absolute():
+                qpath = repo_root / qpath
+            if not qpath.is_file():
+                continue
+            rows: list[dict[str, str]] = []
+            try:
+                if qpath.suffix.lower() == ".json":
+                    parsed = json.loads(qpath.read_text(encoding="utf-8"))
+                    for item in parsed if isinstance(parsed, list) else []:
+                        if isinstance(item, str) and item.strip():
+                            rows.append({"author": "@viewer_question", "text": item.strip(), "source": f"local_file:{qpath.name}"})
+                        elif isinstance(item, dict) and str(item.get("text") or "").strip():
+                            rows.append({
+                                "author": str(item.get("author") or "@viewer_question"),
+                                "text": str(item["text"]).strip(),
+                                "source": f"local_file:{qpath.name}",
+                            })
+                else:
+                    for line in qpath.read_text(encoding="utf-8").splitlines():
+                        s = line.strip()
+                        if not s or s.startswith("#"):
+                            continue
+                        author = "@viewer_question"
+                        text = s
+                        if s.startswith("@") and ":" in s[:40]:
+                            a_part, t_part = s.split(":", 1)
+                            if a_part.strip() and t_part.strip():
+                                author = a_part.strip()
+                                text = t_part.strip()
+                        rows.append({"author": author, "text": text, "source": f"local_file:{qpath.name}"})
+            except (OSError, json.JSONDecodeError):
+                continue
+            if rows:
+                return rows[:15]
+        return []
+
     if dry_run or not token or not handle:
+        local_qs = _load_local_questions()
+        if local_qs:
+            return local_qs
         return [
             {
                 "author": "@viewer_question",

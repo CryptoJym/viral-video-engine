@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from pipeline.config import write_json_atomic
+from pipeline.adapters.local_cap import ffprobe_media
 from pipeline.redact import build_redaction_filter
 from pipeline.transcribe_and_cut import build_loudnorm_filter
 
@@ -188,15 +189,23 @@ def render_flagship_16x9(
     height: int = 1080,
     source_width: int = 3840,
     source_height: int = 2160,
+    is_camera_only: bool = False,
 ) -> dict[str, Any]:
     """Compose 16:9 flagship YouTube MP4 with mandatory privacy mask, optional face PiP, and -14 LUFS."""
     output_video.parent.mkdir(parents=True, exist_ok=True)
-    redaction_graph, regions = build_redaction_filter(brand_cfg, width=source_width, height=source_height)
+    probed = ffprobe_media(display_video) if display_video.is_file() else {}
+    actual_w = int(probed.get("width") or source_width)
+    actual_h = int(probed.get("height") or source_height)
+    camera_mode = bool(is_camera_only or (actual_h > actual_w and camera_video is None))
+    if camera_mode:
+        redaction_graph, regions = "", []
+    else:
+        redaction_graph, regions = build_redaction_filter(brand_cfg, width=actual_w, height=actual_h)
     loudnorm = build_loudnorm_filter(brand_cfg)
 
     inputs = ["-i", str(display_video)]
     cam_idx = None
-    audio_map = "0:a"
+    audio_map = "0:a:0"
 
     if camera_video and camera_video.is_file():
         cam_idx = len(inputs) // 2
@@ -204,7 +213,7 @@ def render_flagship_16x9(
     if mic_audio and mic_audio.is_file():
         mic_idx = len(inputs) // 2
         inputs.extend(["-i", str(mic_audio)])
-        audio_map = f"{mic_idx}:a"
+        audio_map = f"{mic_idx}:a:0"
 
     filters: list[str] = []
     if redaction_graph:
@@ -246,6 +255,12 @@ def render_flagship_16x9(
         "18",
         "-pix_fmt",
         "yuv420p",
+        "-colorspace",
+        "bt709",
+        "-color_primaries",
+        "bt709",
+        "-color_trc",
+        "bt709",
         "-c:a",
         "aac",
         "-b:a",
@@ -319,6 +334,13 @@ def build_flagship_package(
         src_disp = Path(str(source_asset["primary_video"]))
         src_cam = Path(str(source_asset["camera_video"])) if source_asset.get("camera_video") else None
         src_mic = Path(str(source_asset["mic_audio"])) if source_asset.get("mic_audio") else None
+        is_cam_only = (
+            str(source_asset.get("source_origin") or "") == "apple_photos"
+            or (
+                int(source_asset.get("height") or 0) > int(source_asset.get("width") or 0)
+                and src_cam is None
+            )
+        )
         render_info = render_flagship_16x9(
             src_disp,
             master_video,
@@ -327,6 +349,7 @@ def build_flagship_package(
             mic_audio=src_mic,
             source_width=int(source_asset.get("width") or 3840),
             source_height=int(source_asset.get("height") or 2160),
+            is_camera_only=is_cam_only,
         )
         thumb_path = extract_thumbnail_16x9(master_video, out_dir / "thumbnail-1280x720.png")
 
