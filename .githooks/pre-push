@@ -1,0 +1,171 @@
+#!/usr/bin/env bash
+# Fail-closed pre-push privacy & NDA guardrail for viral-video-engine.
+#
+# Audits every commit being pushed (exported via `git archive` plus its commit
+# message) using scripts/privacy_audit.py. When the local pipeline env file is
+# present (default: $HOME/Library/Application Support/UtlyzeVideoPipeline/config/james-accounts.env,
+# overridable via PRIVACY_AUDIT_ENV_FILE), loads CHANNEL_REDLINES_PATH and
+# VETTING_EXTRA_INTERNAL_OPS_PATH and enforces --require-external-redlines
+# (fail-closed if external redlines cannot be loaded).
+#
+# Activation: git config --local core.hooksPath .githooks
+# 1-step undo: git config --local --unset core.hooksPath
+set -euo pipefail
+
+ZERO_SHA="0000000000000000000000000000000000000000"
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+AUDIT_SCRIPT="$REPO_ROOT/scripts/privacy_audit.py"
+
+if [ ! -f "$AUDIT_SCRIPT" ]; then
+  echo "pre-push privacy audit FAILED CLOSED: missing $AUDIT_SCRIPT" >&2
+  exit 1
+fi
+
+PYTHON_BIN="${PRIVACY_AUDIT_PYTHON:-$(command -v python3 || true)}"
+if [ -z "$PYTHON_BIN" ]; then
+  echo "pre-push privacy audit FAILED CLOSED: python3 not found in PATH" >&2
+  exit 1
+fi
+
+# Resolve optional local env file (portable: no hardcoded username or hostname)
+DEFAULT_ENV_FILE="$HOME/Library/Application Support/UtlyzeVideoPipeline/config/james-accounts.env"
+ENV_FILE="${PRIVACY_AUDIT_ENV_FILE:-$DEFAULT_ENV_FILE}"
+REQUIRE_EXTERNAL="${PRIVACY_AUDIT_REQUIRE_EXTERNAL:-0}"
+
+if [ -f "$ENV_FILE" ]; then
+  REQUIRE_EXTERNAL="1"
+  eval "$("$PYTHON_BIN" - "$ENV_FILE" <<'PY'
+import shlex, sys
+from pathlib import Path
+
+allowed = {
+    "CHANNEL_REDLINES_PATH",
+    "REDLINES_PATH",
+    "VETTING_EXTRA_INTERNAL_OPS_PATH",
+    "PRIVACY_EXTRA_PATTERNS_FILE",
+}
+for raw in Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace").splitlines():
+    line = raw.strip()
+    if not line or line.startswith("#") or "=" not in line:
+        continue
+    if line.startswith("export "):
+        line = line[7:].strip()
+    k, v = line.split("=", 1)
+    k = k.strip()
+    if k not in allowed:
+        continue
+    v = v.strip()
+    if len(v) >= 2 and v[0] == v[-1] and v[0] in ("'", '"'):
+        v = v[1:-1]
+    print(f"export {k}={shlex.quote(v)}")
+PY
+)"
+elif [ -n "${PRIVACY_AUDIT_ENV_FILE:-}" ]; then
+  echo "pre-push privacy audit FAILED CLOSED: PRIVACY_AUDIT_ENV_FILE not found: $ENV_FILE" >&2
+  exit 1
+fi
+
+if [ -n "${CHANNEL_REDLINES_PATH:-}" ] || [ -n "${REDLINES_PATH:-}" ]; then
+  REQUIRE_EXTERNAL="1"
+fi
+
+# Bash 3.2 set -u safe flag handling (never expand an empty array)
+
+REMOTE_NAME="${1:-origin}"
+COMMITS=()
+
+# Direct dry-run mode: .githooks/pre-push --audit-ref <ref_or_sha>
+if [ "${1:-}" = "--audit-ref" ]; then
+  TARGET_REF="${2:-HEAD}"
+  TARGET_SHA="$(git rev-parse --verify "${TARGET_REF}^{commit}")"
+  COMMITS+=("$TARGET_SHA")
+else
+  while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -z "${local_sha:-}" ] && continue
+    if [ "$local_sha" = "$ZERO_SHA" ]; then
+      # Deleting a remote ref pushes no objects.
+      continue
+    fi
+    if [ "${remote_sha:-$ZERO_SHA}" = "$ZERO_SHA" ]; then
+      mapfile_commits="$(git rev-list "$local_sha" --not --remotes="$REMOTE_NAME" 2>/dev/null || git rev-list "$local_sha")"
+    else
+      if git cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+        mapfile_commits="$(git rev-list "${remote_sha}..${local_sha}")"
+      else
+        mapfile_commits="$(git rev-list "$local_sha" --not --remotes="$REMOTE_NAME" 2>/dev/null || git rev-list "$local_sha")"
+      fi
+    fi
+    while IFS= read -r sha; do
+      [ -n "$sha" ] && COMMITS+=("$sha")
+    done <<< "$mapfile_commits"
+    # Always audit the tip commit itself (covers force-pushes and dry-run ref tests).
+    COMMITS+=("$local_sha")
+  done
+fi
+
+if [ "${#COMMITS[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+# Deduplicate commits preserving order
+UNIQUE_COMMITS=()
+for c in "${COMMITS[@]}"; do
+  seen=0
+  for u in ${UNIQUE_COMMITS[@]+"${UNIQUE_COMMITS[@]}"}; do
+    if [ "$u" = "$c" ]; then
+      seen=1
+      break
+    fi
+  done
+  [ "$seen" -eq 0 ] && UNIQUE_COMMITS+=("$c")
+done
+
+TMP_DIR="$(mktemp -d)"
+trap 'rm -rf "$TMP_DIR"' EXIT
+
+for sha in "${UNIQUE_COMMITS[@]}"; do
+  STAGE="$TMP_DIR/$sha"
+  mkdir -p "$STAGE"
+  if ! git archive "$sha" | tar -x -C "$STAGE"; then
+    echo "pre-push privacy audit FAILED CLOSED: could not archive commit $sha" >&2
+    exit 1
+  fi
+  # Audit commit message alongside tree contents
+  git log -1 --format="%B" "$sha" > "$STAGE/__commit_message__.txt"
+
+  AUDIT_LOG="$TMP_DIR/audit-$sha.log"
+  set +e
+  if [ "$REQUIRE_EXTERNAL" = "1" ]; then
+    "$PYTHON_BIN" "$AUDIT_SCRIPT" --require-external-redlines "$STAGE" >"$AUDIT_LOG" 2>&1
+  else
+    "$PYTHON_BIN" "$AUDIT_SCRIPT" "$STAGE" >"$AUDIT_LOG" 2>&1
+  fi
+  AUDIT_RC=$?
+  set -e
+
+  if [ "$AUDIT_RC" -ne 0 ]; then
+    echo "pre-push privacy audit BLOCKED commit $sha (require_external=$REQUIRE_EXTERNAL):" >&2
+    "$PYTHON_BIN" - "$AUDIT_LOG" <<'PY_FMT'
+import json, pathlib, sys
+raw = pathlib.Path(sys.argv[1]).read_text(encoding="utf-8", errors="replace")
+try:
+    d = json.loads(raw)
+    fc = d.get("finding_count")
+    ext = d.get("external_redlines_loaded")
+    print(f"  finding_count={fc} external_redlines_loaded={ext}", file=sys.stderr)
+    for f in d.get("findings", [])[:20]:
+        ln = f.get("line")
+        line_s = f":{ln}" if ln is not None else ""
+        rule = f.get("rule")
+        path = f.get("path")
+        print(f"  - [{rule}] {path}{line_s}", file=sys.stderr)
+except Exception:
+    print(raw[:1000], file=sys.stderr)
+PY_FMT
+    echo "Fix the finding(s) before pushing. (1-step undo: git config --local --unset core.hooksPath)" >&2
+    exit 1
+  fi
+done
+
+echo "pre-push privacy audit PASSED (${#UNIQUE_COMMITS[@]} commit(s), require_external=$REQUIRE_EXTERNAL)."
+exit 0

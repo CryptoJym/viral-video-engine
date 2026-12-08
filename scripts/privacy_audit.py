@@ -26,6 +26,7 @@ TEXT_EXTS = {
     ".py", ".json", ".md", ".txt", ".sh", ".plist", ".yml", ".yaml",
     ".toml", ".js", ".ts", ".html", ".css", ".env", ".example", ".cfg",
 }
+TEXT_NAMES = {"Makefile", "Dockerfile", "pre-push", "pre-commit"}
 SKIP_DIRS = {".git", "node_modules", ".venv", ".pytest_cache", "__pycache__"}
 SKIP_FILES = {"package-lock.json", "uv.lock"}
 
@@ -37,14 +38,20 @@ BUILTIN_REGEXES: list[tuple[str, re.Pattern[str]]] = [
 ]
 
 
-def _load_extra_regexes() -> list[tuple[str, re.Pattern[str]]]:
+def _load_extra_regexes() -> tuple[list[tuple[str, re.Pattern[str]]], list[dict[str, Any]]]:
     patterns: list[tuple[str, re.Pattern[str]]] = []
+    errors: list[dict[str, Any]] = []
     for env_key in ("VETTING_EXTRA_INTERNAL_OPS_PATH", "PRIVACY_EXTRA_PATTERNS_FILE"):
         raw = os.environ.get(env_key, "").strip()
         if not raw:
             continue
         p = Path(raw).expanduser()
         if not p.is_file():
+            errors.append({
+                "kind": "fail_closed",
+                "path": f"<env:{env_key}>",
+                "rule": "extra_patterns_file_missing",
+            })
             continue
         for idx, line in enumerate(p.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
             s = line.strip()
@@ -58,8 +65,12 @@ def _load_extra_regexes() -> list[tuple[str, re.Pattern[str]]]:
             try:
                 patterns.append((f"extra:{label}", re.compile(expr, re.I)))
             except re.error:
-                continue
-    return patterns
+                errors.append({
+                    "kind": "fail_closed",
+                    "path": f"<env:{env_key}:{idx}>",
+                    "rule": "extra_patterns_invalid_regex",
+                })
+    return patterns, errors
 
 
 def _load_external_redline_checker():
@@ -78,11 +89,48 @@ def _load_external_redline_checker():
     return getattr(mod, "check_public_copy", None)
 
 
-def scan_directory(root: Path, *, check_external_redlines: bool = True) -> dict[str, Any]:
+def _is_scannable_text_file(fpath: Path, fname: str) -> bool:
+    if fpath.suffix.lower() in TEXT_EXTS or fname in TEXT_NAMES:
+        return True
+    try:
+        with fpath.open("rb") as fh:
+            head = fh.read(2)
+        return head == b"#!"
+    except OSError:
+        return False
+
+
+def scan_directory(
+    root: Path,
+    *,
+    check_external_redlines: bool = True,
+    require_external_redlines: bool = False,
+) -> dict[str, Any]:
     root = Path(root).resolve()
     findings: list[dict[str, Any]] = []
-    regexes = list(BUILTIN_REGEXES) + _load_extra_regexes()
-    ext_checker = _load_external_redline_checker() if check_external_redlines else None
+    extra_regexes, extra_errors = _load_extra_regexes()
+    findings.extend(extra_errors)
+    regexes = list(BUILTIN_REGEXES) + extra_regexes
+
+    ext_checker = None
+    if check_external_redlines:
+        try:
+            ext_checker = _load_external_redline_checker()
+        except Exception:
+            ext_checker = None
+            if require_external_redlines:
+                findings.append({
+                    "kind": "fail_closed",
+                    "path": "<env:CHANNEL_REDLINES_PATH>",
+                    "rule": "external_redlines_load_error",
+                })
+        if require_external_redlines and ext_checker is None:
+            if not any(f.get("rule") == "external_redlines_load_error" for f in findings):
+                findings.append({
+                    "kind": "fail_closed",
+                    "path": "<env:CHANNEL_REDLINES_PATH>",
+                    "rule": "external_redlines_unavailable",
+                })
 
     for dirpath, dirnames, filenames in os.walk(root):
         rel_dir = Path(dirpath).relative_to(root)
@@ -109,7 +157,7 @@ def scan_directory(root: Path, *, check_external_redlines: bool = True) -> dict[
             if fname in SKIP_FILES:
                 continue
             fpath = Path(dirpath) / fname
-            if fpath.suffix.lower() not in TEXT_EXTS and fname not in {"Makefile", "Dockerfile"}:
+            if not _is_scannable_text_file(fpath, fname):
                 continue
             if fname in {"privacy_audit.py", "test_privacy_guardrail.py"}:
                 continue
@@ -144,13 +192,19 @@ def scan_directory(root: Path, *, check_external_redlines: bool = True) -> dict[
                                 "count": len(nda_reasons),
                             })
                 except Exception:
-                    pass
+                    if require_external_redlines:
+                        findings.append({
+                            "kind": "fail_closed",
+                            "path": rel_file,
+                            "rule": "external_redlines_runtime_error",
+                        })
 
     return {
         "ok": len(findings) == 0,
         "root": str(root),
         "finding_count": len(findings),
         "external_redlines_loaded": ext_checker is not None,
+        "extra_pattern_count": len(extra_regexes),
         "findings": findings,
     }
 
@@ -159,8 +213,17 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description="Hidden-inclusive, case-insensitive repo/bundle privacy audit.")
     ap.add_argument("target", nargs="?", default=".", help="Directory to scan (default: repo root).")
     ap.add_argument("--no-external-redlines", action="store_true")
+    ap.add_argument(
+        "--require-external-redlines",
+        action="store_true",
+        help="Fail closed if external NDA redlines cannot be loaded or fail at runtime.",
+    )
     args = ap.parse_args(argv)
-    res = scan_directory(Path(args.target), check_external_redlines=not args.no_external_redlines)
+    res = scan_directory(
+        Path(args.target),
+        check_external_redlines=not args.no_external_redlines,
+        require_external_redlines=args.require_external_redlines,
+    )
     print(json.dumps(res, indent=2))
     return 0 if res["ok"] else 1
 

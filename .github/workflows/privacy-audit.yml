@@ -1,0 +1,27 @@
+name: Privacy Audit Guardrail
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  privacy-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install pytest
+        run: python -m pip install --upgrade pytest
+
+      - name: Run hidden-inclusive privacy audit
+        run: python scripts/privacy_audit.py --no-external-redlines .
+
+      - name: Run privacy guardrail tests
+        run: PYTHONPATH=. pytest -q tests/test_privacy_guardrail.py
