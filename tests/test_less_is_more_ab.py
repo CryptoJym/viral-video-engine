@@ -229,3 +229,43 @@ def test_publish_clean_direct_tiktok_forces_draft_false_and_strips_bloat(tmp_pat
     assert dry["delivery"] == "clean_direct_api"
     assert dry["caption"] == "Neon is blazing faster than Opus."
     assert dry["payload_preview"]["platforms"][0]["platformSpecificData"]["tiktokSettings"]["draft"] is False
+
+
+def test_clean_direct_autopost_six_safety_gates(tmp_path: Path):
+    from pipeline.ab_experiment import evaluate_clean_direct_autopost_gate
+
+    cfg = load_brand_config("utlyze-receipts")
+    exp_file = tmp_path / "ab.json"
+    good_render = {"qc_passed": True, "loop3_review": {"ran": True, "ready_to_publish": True, "overall_score": 8.5}}
+
+    # Passes when fresh day, score >= 7.0, qc_passed=True
+    ok, reason = evaluate_clean_direct_autopost_gate(good_render, cfg, today_local_iso="2026-12-09", experiment_file=exp_file)
+    assert ok is True and reason == "ok"
+
+    # Blocks when Loop 3 score < 7.0
+    low_render = {"qc_passed": True, "loop3_review": {"ran": True, "ready_to_publish": True, "overall_score": 6.2}}
+    ok2, reason2 = evaluate_clean_direct_autopost_gate(low_render, cfg, today_local_iso="2026-12-09", experiment_file=exp_file)
+    assert ok2 is False and "loop3_score_below_min" in reason2
+
+    # Blocks 2nd post on the same Denver day (max 1/day!)
+    register_entry(arm="clean_direct_api", title="Today's #1", experiment_file=exp_file)
+    import datetime as _dt
+    from zoneinfo import ZoneInfo
+    today_denver = _dt.datetime.now(ZoneInfo("America/Denver")).date().isoformat()
+    ok3, reason3 = evaluate_clean_direct_autopost_gate(good_render, cfg, today_local_iso=today_denver, experiment_file=exp_file)
+    assert ok3 is False and "daily_autopost_cap_reached" in reason3
+
+
+def test_resolve_autopost_experiment_file_env_override_and_tilde(tmp_path: Path, monkeypatch):
+    from pipeline.ab_experiment import resolve_autopost_experiment_file
+
+    cfg = load_brand_config("utlyze-receipts")
+    ap_cfg = cfg["native_handpost_pack"]["phone_override_mode"]["clean_direct_ab_autopost"]
+    override = tmp_path / "override-ab.json"
+    monkeypatch.setenv("AB_EXPERIMENT_FILE", str(override))
+    assert resolve_autopost_experiment_file(ap_cfg) == override
+
+    monkeypatch.delenv("AB_EXPERIMENT_FILE", raising=False)
+    fallback = resolve_autopost_experiment_file(ap_cfg)
+    assert "~" not in str(fallback)
+    assert str(fallback).endswith("viral-video-engine/state/ab-experiment.json")

@@ -67,6 +67,7 @@ from pipeline.vetting import (  # noqa: E402
     vet_video_intent,
     vetting_config,
 )
+from pipeline.ab_experiment import evaluate_clean_direct_autopost_gate, register_entry as register_ab_entry, resolve_autopost_experiment_file  # noqa: E402
 from pipeline.youtube_longform import build_flagship_package  # noqa: E402
 
 
@@ -734,6 +735,53 @@ def run_pipeline(args: argparse.Namespace) -> int:
                             dry_run=args.dry_run,
                         )
                         native_pack_res = {**native_pack_res, "tiktok_draft_inbox": draft_res}
+                # 100% hands-free Clean Direct API A/B autopost (Slot #1 only, gated by all 6 safety checks)
+                if (
+                    not args.dry_run
+                    and int(clip.get("slot_index") or 0) == pack_slot
+                    and idx < len(rendered_clips)
+                    and zernio.is_configured()
+                ):
+                    ap_cfg = (override_cfg.get("clean_direct_ab_autopost") or {})
+                    ap_ok, ap_reason = evaluate_clean_direct_autopost_gate(
+                        rendered_clips[idx],
+                        brand_cfg,
+                        today_local_iso=today_local.isoformat(),
+                        clip_publish_ok=clip_publish_ok,
+                    )
+                    if ap_ok:
+                        tt_acct = str(
+                            (pub_cfg.get("account_defaults") or {}).get("tiktok")
+                            or (pub_cfg.get("accounts") or {}).get("tiktok")
+                            or ""
+                        ).strip()
+                        if tt_acct and not tt_acct.startswith("${"):
+                            direct_res = zernio.publish_clean_direct_tiktok(
+                                Path(rendered_clips[idx]["output"]),
+                                account_id=tt_acct,
+                                caption=str(clip.get("caption_draft") or ""),
+                                brand_cfg=brand_cfg,
+                                dry_run=False,
+                            )
+                            if direct_res.get("ok"):
+                                exp_file = resolve_autopost_experiment_file(ap_cfg)
+                                ab_ent = register_ab_entry(
+                                    arm="clean_direct_api",
+                                    title=f"{(selected_asset or {}).get('original_filename') or 'drop'} Triple-Loop Organic",
+                                    video_path=str(rendered_clips[idx]["output"]),
+                                    caption=str(direct_res.get("caption") or ""),
+                                    duration_sec=float(rendered_clips[idx].get("measured_duration_sec") or clip.get("duration_sec") or 0.0),
+                                    zernio_post_id=str(direct_res.get("post_id") or "") or None,
+                                    live_url=direct_res.get("live_url"),
+                                    notes="Auto-published hands-free after 3-loop organic review & 6-gate safety check",
+                                    experiment_file=exp_file,
+                                )
+                                direct_res["ab_entry_id"] = ab_ent["entry_id"]
+                                if direct_res.get("post_id"):
+                                    published_zernio_ids.append(str(direct_res["post_id"]))
+                            native_pack_res = {**native_pack_res, "clean_direct_ab_autopost": direct_res}
+                    else:
+                        native_pack_res = {**native_pack_res, "clean_direct_ab_autopost_skipped": ap_reason}
                 native_handpost_exports.append({"slot_index": clip["slot_index"], **native_pack_res})
             else:
                 native_pack_res = {"exported": False, "blocked_quality_floor": clip_quality_issues}

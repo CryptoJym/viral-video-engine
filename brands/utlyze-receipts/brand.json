@@ -505,7 +505,16 @@
       ],
       "yield_backup_dir": "~/viral-video-engine/state/yielded-automation",
       "fresh_drop_max_age_hours": 36,
-      "yield_backup_dir_env": "UTLYZE_YIELD_BACKUP_DIR"
+      "yield_backup_dir_env": "UTLYZE_YIELD_BACKUP_DIR",
+      "clean_direct_ab_autopost": {
+        "enabled": true,
+        "max_posts_per_day": 1,
+        "target_arm_cap": 5,
+        "require_loop3_qc_passed": true,
+        "min_loop3_overall_score": 7.0,
+        "experiment_file": "~/viral-video-engine/state/ab-experiment.json",
+        "experiment_file_env": "AB_EXPERIMENT_FILE"
+      }
     }
   },
   "content_vetting": {

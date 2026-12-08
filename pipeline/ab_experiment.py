@@ -215,6 +215,78 @@ def _sync_metrics_from_db(doc: dict[str, Any], db_path: Path) -> dict[str, Any]:
     return baseline
 
 
+
+def resolve_autopost_experiment_file(
+    ap_cfg: dict[str, Any] | None = None,
+    explicit: str | Path | None = None,
+) -> Path:
+    """Resolve the A/B experiment JSON path without hardcoding machine-local paths."""
+    if explicit:
+        return resolve_path(explicit)
+    cfg = ap_cfg or {}
+    env_key = str(cfg.get("experiment_file_env") or "AB_EXPERIMENT_FILE").strip()
+    env_val = os.environ.get(env_key) if env_key else None
+    raw = env_val or cfg.get("experiment_file") or DEFAULT_EXPERIMENT_FILE
+    return resolve_path(str(raw))
+
+
+def evaluate_clean_direct_autopost_gate(
+    rendered_info: dict[str, Any],
+    brand_cfg: dict[str, Any],
+    *,
+    today_local_iso: str,
+    clip_publish_ok: bool = True,
+    experiment_file: Path | None = None,
+) -> tuple[bool, str]:
+    """Check all 6 safety gates before auto-publishing a triple-loop clip via Clean Direct API."""
+    ap_cfg = (
+        ((brand_cfg.get("native_handpost_pack") or {}).get("phone_override_mode") or {})
+        .get("clean_direct_ab_autopost")
+        or {}
+    )
+    if not bool(ap_cfg.get("enabled")):
+        return False, "autopost_disabled"
+    if not clip_publish_ok:
+        return False, "clip_quality_floor_failed"
+    if bool(ap_cfg.get("require_loop3_qc_passed", True)):
+        if not bool(rendered_info.get("qc_passed")):
+            return False, "loop3_qc_failed"
+        l3 = rendered_info.get("loop3_review") or {}
+        if l3.get("ran") and not bool(l3.get("ready_to_publish")):
+            return False, "loop3_editorial_rejected"
+        min_score = float(ap_cfg.get("min_loop3_overall_score", 7.0))
+        score = l3.get("overall_score")
+        if score is not None and float(score) < min_score:
+            return False, f"loop3_score_below_min:{score}<{min_score}"
+
+    exp_path = resolve_autopost_experiment_file(ap_cfg, explicit=experiment_file)
+    doc = load_experiment(exp_path)
+    entries = [e for e in (doc.get("entries") or []) if e.get("arm") == "clean_direct_api"]
+
+    target_cap = int(ap_cfg.get("target_arm_cap", 5))
+    if len(entries) >= target_cap:
+        return False, f"ab_experiment_cap_reached:{len(entries)}>={target_cap}"
+
+    max_per_day = int(ap_cfg.get("max_posts_per_day", 1))
+    from zoneinfo import ZoneInfo
+    tz = ZoneInfo(str(brand_cfg.get("timezone") or "America/Denver"))
+    today_count = 0
+    for e in entries:
+        raw_ts = str(e.get("created_at") or "")
+        if not raw_ts:
+            continue
+        try:
+            day_local = dt.datetime.fromisoformat(raw_ts.replace("Z", "+00:00")).astimezone(tz).date().isoformat()
+        except ValueError:
+            day_local = raw_ts[:10]
+        if day_local == today_local_iso:
+            today_count += 1
+    if today_count >= max_per_day:
+        return False, f"daily_autopost_cap_reached:{today_count}>={max_per_day}"
+
+    return True, "ok"
+
+
 def build_scoreboard(
     *,
     experiment_file: Path | None = None,
