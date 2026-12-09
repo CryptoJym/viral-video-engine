@@ -117,16 +117,16 @@ def _verify_optional_lab_targets(client: ZernioClient, targets: dict[str, str]) 
     if not optional:
         return
     status, response = client.list_accounts()
-    accounts = response.get("accounts")
+    accounts = response.get("data") if isinstance(response.get("data"), list) else response.get("accounts")
     if status != 200 or not isinstance(accounts, list):
         raise StreamIsolationError("Could not verify optional AI Lab accounts")
     for platform in sorted(optional):
         if not any(
             isinstance(account, dict)
-            and (account.get("_id") or account.get("id")) == targets[platform]
+            and (account.get("id") or account.get("_id")) == targets[platform]
             and account.get("platform") == platform
             and str(account.get("username")).lower().removeprefix("@") == LAB_HANDLE
-            and account.get("isActive") is True
+            and (account.get("status") == "connected" or account.get("isActive") is True)
             for account in accounts
         ):
             raise StreamIsolationError(f"Optional AI Lab account for {platform} is not an active @utlyzelabs binding")

@@ -99,10 +99,10 @@ def test_optional_binding_requires_active_lab_handle(tmp_path, lab, monkeypatch,
     lab["publishing"]["lab_accounts"]["tiktok"] = account_id
 
     def list_accounts(request, *, timeout):
-        assert request.method == "GET" and request.full_url == "https://provider.example.invalid/accounts"
-        response = io.BytesIO(json.dumps({"accounts": [
-            {"_id": account_id, "username": handle, "platform": "tiktok", "isActive": True},
-        ]}).encode())
+        assert request.method == "GET" and request.full_url.startswith("https://provider.example.invalid/accounts")
+        response = io.BytesIO(json.dumps({"data": [
+            {"id": account_id, "username": handle, "platform": "tiktok", "status": "connected"},
+        ], "pagination": {"hasMore": False, "nextCursor": None}}).encode())
         response.status = 200
         return response
 
@@ -145,20 +145,22 @@ def test_three_lab_accounts_create_five_staggered_drafts(tmp_path, lab, monkeypa
         host = urlsplit(request.full_url).hostname
         assert host in {"provider.example.invalid", "media.example.invalid"}
         route = urlsplit(request.full_url).path
-        if route == "/media/presign":
+        if route == "/media/uploads":
             name = json.loads(request.data)["filename"]
             url = f"https://media.example.invalid/{name}"
             return response({"uploadUrl": url, "publicUrl": url})
         if request.method == "PUT":
             assert host == "media.example.invalid"
             return response(status=204)
-        if route in {"/tools/validate/media", "/tools/validate/post"}:
+        if route == "/media/uploads/up-1/complete":
+            return response({"id": "up-1", "url": "https://cdn.example.invalid/video.mp4", "status": "completed"})
+        if route in {"/media/validations", "/posts/validations"}:
             return response({"valid": True})
         assert (request.method, route) == ("POST", "/posts")
         payload = json.loads(request.data)
         assert payload["isDraft"] is True and "publishNow" not in payload and "scheduledFor" not in payload
         created.append(payload)
-        return response({"post": {"_id": f"draft-{len(created)}"}}, status=201)
+        return response({"id": f"draft-{len(created)}"}, status=201)
 
     monkeypatch.setattr(zernio.urllib.request, "urlopen", open_request)
     client = zernio.ZernioClient(api_key="fixture", base_url="https://provider.example.invalid",
@@ -187,9 +189,9 @@ def test_three_lab_accounts_create_five_staggered_drafts(tmp_path, lab, monkeypa
         target, = payload["platforms"]
         assert target["accountId"] == CONNECTED[post["platform"]]
         if target["platform"] == "youtube":
-            assert target["platformSpecificData"]["containsSyntheticMedia"] is True
+            assert target["platformOptions"]["containsSyntheticMedia"] is True
         if target["platform"] == "instagram":
-            assert target["platformSpecificData"]["isAiGenerated"] is True
+            assert target["platformOptions"]["isAiGenerated"] is True
 
 
 @pytest.mark.parametrize("supports_engine", [False, True], ids=["legacy-builder", "avatar-builder"])
@@ -235,8 +237,8 @@ def test_optional_accounts_and_avatar_cli(tmp_path, lab, monkeypatch, supports_e
     assert {p["platform"]: p["preview_payload"]["platforms"][0]["accountId"] for p in posts} == {
         **CONNECTED, **optional,
     }
-    data = {p["platform"]: p["preview_payload"]["platforms"][0].get("platformSpecificData", {}) for p in posts}
-    assert data["tiktok"]["tiktokSettings"]["video_made_with_ai"] is True
+    data = {p["platform"]: p["preview_payload"]["platforms"][0].get("platformOptions", {}) for p in posts}
+    assert data["tiktok"]["videoMadeWithAi"] is True
     assert data["twitter"]["madeWithAi"] is True
     assert AI_DISCLOSURE in data["twitter"]["threadItems"][0]["content"]
     assert "utm_campaign=ai_lab_" in data["twitter"]["threadItems"][1]["content"]

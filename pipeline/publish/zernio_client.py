@@ -1,11 +1,11 @@
-"""Portable Zernio Unified Social Publishing API v1 Client.
+"""Portable Zernio Unified Social Publishing API v2 Client.
 
 Reads credentials from the environment or the configured Infisical project.
 Features:
-- Presigned media upload (`POST /media/presign` -> PUT -> `POST /tools/validate/media`)
+- Presigned media upload (`POST /media/uploads` -> PUT -> `POST /media/uploads/{id}/complete` -> `POST /media/validations`)
   with 6-day local SHA-256 deduplication cache (`state/zernio-uploads.json`).
-- Pre-flight zero-spend validation (`POST /tools/validate/post`).
-- Full `platformSpecificData` builders for YouTube (long-form & Shorts), TikTok,
+- Pre-flight zero-spend validation (`POST /posts/validations`).
+- Full `platformOptions` builders for YouTube (long-form & Shorts), TikTok,
   Instagram Reels, X (zero-link Post 1 + link Reply 1 thread), and Bluesky threads.
 - Safe `--draft` default vs `--schedule` / `--now`, idempotency keys, and 1-step `delete_post`.
 """
@@ -28,8 +28,8 @@ from typing import Any
 from pipeline.adapters.local_cap import sha256_file
 from pipeline.config import get_secret, get_state_dir, scrub_secrets, write_json_atomic
 
-DEFAULT_BASE_URL = "https://zernio.com/api/v1"
-USER_AGENT = "viral-video-engine-zernio/0.1"
+DEFAULT_BASE_URL = "https://api.zernio.com/v2"
+USER_AGENT = "viral-video-engine-zernio/0.2"
 _URL_RE = re.compile(r"https?://\S+", re.I)
 
 
@@ -84,8 +84,30 @@ def normalize_post_fingerprint(
     }
 
 
+_TIKTOK_V2_KEY_MAP = {
+    "privacy_level": "privacyLevel",
+    "allow_comment": "allowComment",
+    "allow_duet": "allowDuet",
+    "allow_stitch": "allowStitch",
+    "content_preview_confirmed": "contentPreviewConfirmed",
+    "express_consent_given": "expressConsentGiven",
+    "video_made_with_ai": "videoMadeWithAi",
+    "auto_add_music": "autoAddMusic",
+    "commercial_content_type": "commercialContentType",
+    "brand_partner_promote": "brandPartnerPromote",
+    "is_brand_organic_post": "isBrandOrganicPost",
+    "video_cover_timestamp_ms": "videoCoverTimestampMs",
+    "photo_cover_index": "photoCoverIndex",
+    "thumbnail_url": "thumbnailUrl",
+}
+
+
+def _tiktok_options_v2(cfg: dict[str, Any]) -> dict[str, Any]:
+    return {_TIKTOK_V2_KEY_MAP.get(k, k): v for k, v in cfg.items() if v is not None}
+
+
 class ZernioClient:
-    """Zero-dependency HTTP client for Zernio API v1."""
+    """Zero-dependency HTTP client for Zernio API v2."""
 
     def __init__(
         self,
@@ -137,7 +159,8 @@ class ZernioClient:
             hdrs.update(headers)
 
         req = urllib.request.Request(url, data=data, headers=hdrs, method=method.upper())
-        retries = 3 if method.upper() == "GET" else 1
+        can_retry_write = bool(headers and any(k.lower() == "idempotency-key" for k in headers))
+        retries = 3 if (method.upper() == "GET" or can_retry_write) else 1
         last_err: Exception | None = None
         for attempt in range(retries):
             try:
@@ -147,50 +170,72 @@ class ZernioClient:
             except urllib.error.HTTPError as exc:
                 raw = exc.read().decode("utf-8", "replace")
                 try:
-                    return exc.code, json.loads(raw or "{}")
+                    parsed = json.loads(raw or "{}")
                 except ValueError:
-                    return exc.code, {"error": raw[:300]}
+                    parsed = {"error": {"message": raw[:300]}}
+                err_obj = parsed.get("error") if isinstance(parsed, dict) and isinstance(parsed.get("error"), dict) else {}
+                if attempt + 1 < retries and (exc.code == 429 or err_obj.get("retryable") is True):
+                    ra = exc.headers.get("Retry-After") if exc.headers else None
+                    try:
+                        wait = min(30.0, max(1.0, float(ra))) if ra else float(2 * (attempt + 1))
+                    except ValueError:
+                        wait = float(2 * (attempt + 1))
+                    time.sleep(wait)
+                    continue
+                return exc.code, parsed
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 last_err = exc
-                if attempt + 1 < retries:
+                if attempt + 1 < retries and method.upper() == "GET":
                     time.sleep(2 * (attempt + 1))
-        return 0, {"error": str(last_err)[:240]}
+                else:
+                    break
+        return 0, {"error": {"code": "network_error", "message": str(last_err)[:240]}}
+
+    def _list_cursor(
+        self,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        max_pages: int = 5,
+    ) -> tuple[int, list[dict[str, Any]], dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        cursor: str | None = None
+        last_body: dict[str, Any] = {}
+        for _ in range(max_pages):
+            qp = dict(params or {})
+            if cursor:
+                qp["cursor"] = cursor
+            st, data = self._request("GET", path, params=qp or None)
+            if st != 200 or not isinstance(data, dict):
+                return st, items, data if isinstance(data, dict) else {}
+            last_body = data
+            batch = data.get("data") if isinstance(data.get("data"), list) else (data.get("posts") or data.get("accounts") or [])
+            if not isinstance(batch, list):
+                break
+            items.extend(batch)
+            pag = data.get("pagination") if isinstance(data.get("pagination"), dict) else {}
+            if not pag.get("hasMore") or not pag.get("nextCursor"):
+                break
+            cursor = str(pag["nextCursor"])
+        return 200, items, last_body
 
     def list_accounts(self) -> tuple[int, dict[str, Any]]:
-        status, data = self._request("GET", "/accounts")
-        return status, scrub_secrets(data)
+        status, items, err = self._list_cursor("/accounts", params={"limit": 100}, max_pages=10)
+        if status != 200:
+            return status, scrub_secrets(err)
+        return status, scrub_secrets({"data": items, "accounts": items})
 
     def list_scheduled_posts(self, *, max_pages: int = 5) -> list[dict[str, Any]]:
         """Fetch currently scheduled Zernio posts to prevent >5/day double-booking collisions."""
-        posts: list[dict[str, Any]] = []
-        for page in range(1, max_pages + 1):
-            st, data = self._request("GET", f"/posts?status=scheduled&limit=50&page={page}")
-            if st != 200 or not isinstance(data, dict):
-                break
-            batch = data.get("posts") or data.get("data") or []
-            if not isinstance(batch, list):
-                break
-            posts.extend(batch)
-            if len(batch) < 50:
-                break
-        return posts
+        st, posts, _ = self._list_cursor("/posts", params={"status": "scheduled", "limit": 50}, max_pages=max_pages)
+        return posts if st == 200 else []
 
     def list_recent_published_posts(self, *, limit: int = 50, max_pages: int = 3) -> list[dict[str, Any]]:
         """Return recent published Zernio posts so daily caps include posts already published today."""
         if not self.is_configured():
             return []
-        posts: list[dict[str, Any]] = []
-        for page in range(1, max_pages + 1):
-            st, data = self._request("GET", f"/posts?status=published&limit={limit}&page={page}")
-            if st != 200 or not isinstance(data, dict):
-                break
-            batch = data.get("posts") or data.get("data") or []
-            if not isinstance(batch, list) or not batch:
-                break
-            posts.extend(batch)
-            if len(batch) < limit:
-                break
-        return posts
+        st, posts, _ = self._list_cursor("/posts", params={"status": "published", "limit": min(100, int(limit))}, max_pages=max_pages)
+        return posts if st == 200 else []
 
     def find_next_open_schedule_date(
         self,
@@ -222,7 +267,7 @@ class ZernioClient:
         seen_ids: set[str] = set()
         all_posts = list(self.list_scheduled_posts()) + list(self.list_recent_published_posts())
         for post in all_posts:
-            pid = str(post.get("_id") or post.get("id") or "")
+            pid = str(post.get("id") or post.get("_id") or "")
             if pid and pid in seen_ids:
                 continue
             if pid:
@@ -326,7 +371,7 @@ class ZernioClient:
                     continue
                 plat_names.add(str(pl.get("platform") or "").lower())
                 acc = pl.get("accountId")
-                aid = str(acc.get("_id") or acc.get("id") or "") if isinstance(acc, dict) else str(acc or "")
+                aid = str(acc.get("id") or acc.get("_id") or "") if isinstance(acc, dict) else str(acc or "")
                 if aid:
                     acct_ids.append(aid)
 
@@ -349,7 +394,7 @@ class ZernioClient:
         yielded_ids: list[str] = []
         errors: list[dict[str, Any]] = []
         for post in matched_posts:
-            pid = str(post.get("_id") or post.get("id") or "")
+            pid = str(post.get("id") or post.get("_id") or "")
             if not pid:
                 continue
             if dry_run:
@@ -398,11 +443,13 @@ class ZernioClient:
 
         st, pre = self._request(
             "POST",
-            "/media/presign",
+            "/media/uploads",
             body={"filename": file_path.name, "contentType": mime, "size": size},
+            headers={"Idempotency-Key": f"vve-up-{digest[:24]}"},
         )
-        if st not in (200, 201) or not pre.get("uploadUrl") or not pre.get("publicUrl"):
-            raise RuntimeError(f"Zernio presign failed ({st}): {json.dumps(scrub_secrets(pre))}")
+        pub_url = pre.get("url") or pre.get("publicUrl")
+        if st not in (200, 201) or not pre.get("uploadUrl") or not pub_url:
+            raise RuntimeError(f"Zernio media upload init failed ({st}): {json.dumps(scrub_secrets(pre))}")
 
         with file_path.open("rb") as fh:
             put_req = urllib.request.Request(
@@ -415,23 +462,30 @@ class ZernioClient:
                 if resp.status not in (200, 201, 204):
                     raise RuntimeError(f"Zernio media PUT returned HTTP {resp.status}")
 
+        upload_id = pre.get("id")
+        if upload_id:
+            st_c, comp = self._request("POST", f"/media/uploads/{urllib.parse.quote(str(upload_id), safe='')}/complete")
+            if st_c not in (200, 201):
+                raise RuntimeError(f"Zernio media upload complete failed ({st_c}): {json.dumps(scrub_secrets(comp))}")
+            pub_url = comp.get("url") or pub_url
+
         if validate and mtype in ("video", "image", "gif"):
-            st_v, val = self._request("POST", "/tools/validate/media", body={"url": pre["publicUrl"]})
+            st_v, val = self._request("POST", "/media/validations", body={"url": pub_url})
             if st_v != 200 or not val.get("valid"):
                 raise RuntimeError(f"Zernio media validation failed ({st_v}): {json.dumps(scrub_secrets(val))}")
 
         cache[digest] = {
-            "url": pre["publicUrl"],
+            "url": pub_url,
             "type": mtype,
             "filename": file_path.name,
             "size": size,
             "at": time.time(),
         }
         write_json_atomic(self.cache_path, cache, mode=0o600)
-        return {"type": mtype, "url": pre["publicUrl"], "cached": False, "sha256": digest}
+        return {"type": mtype, "url": pub_url, "cached": False, "sha256": digest}
 
     def validate_post(self, payload: dict[str, Any]) -> tuple[int, dict[str, Any]]:
-        status, data = self._request("POST", "/tools/validate/post", body=payload)
+        status, data = self._request("POST", "/posts/validations", body=payload)
         return status, scrub_secrets(data)
 
     def find_duplicate_post(
@@ -476,7 +530,7 @@ class ZernioClient:
             if fp["content_hash"] and fp["content_hash"] == other_fp["content_hash"]:
                 return {
                     "source": "zernio_live",
-                    "post_id": str(post.get("_id") or post.get("id") or ""),
+                    "post_id": str(post.get("id") or post.get("_id") or ""),
                     "platforms": overlap,
                     "match": "content_hash",
                     "content_hash": fp["content_hash"],
@@ -637,8 +691,8 @@ class ZernioClient:
         )
         st, data = self._request("POST", "/posts", body=body, headers={"Idempotency-Key": idem})
         post_obj = data.get("post") if isinstance(data.get("post"), dict) else data
-        post_id = post_obj.get("_id") or post_obj.get("id")
-        ok = st in (200, 201) and bool(post_id)
+        post_id = post_obj.get("id") or post_obj.get("_id")
+        ok = st in (200, 201, 202) and bool(post_id)
         if ok and dedupe_ledger_path is not None:
             self.record_queued_post(
                 dedupe_ledger_path,
@@ -771,7 +825,8 @@ class ZernioClient:
             media_sha256=str(uploaded.get("sha256") or "") or None,
         )
         live_url = None
-        resp_post = (res.get("response") or {}).get("post") or {}
+        resp_body = res.get("response") or {}
+        resp_post = resp_body.get("post") if isinstance(resp_body.get("post"), dict) else resp_body
         for pl in (resp_post.get("platforms") or []):
             if isinstance(pl, dict) and pl.get("platform") == "tiktok" and pl.get("platformPostUrl"):
                 live_url = str(pl["platformPostUrl"])
@@ -801,13 +856,13 @@ class ZernioClient:
     ) -> tuple[int, bool]:
         """Promote an existing draft in place so the analytics post ID stays stable."""
         status, data = self._request(
-            "PUT", f"/posts/{urllib.parse.quote(post_id, safe='')}",
+            "PATCH", f"/posts/{urllib.parse.quote(post_id, safe='')}",
             body={"isDraft": False, "scheduledFor": scheduled_for, "timezone": timezone},
             headers={"Idempotency-Key": idempotency_key},
         )
-        post = data.get("post") or {}
+        post = data.get("post") if isinstance(data.get("post"), dict) else data
         return status, (
-            status == 200 and (post.get("_id") or post.get("id")) == post_id
+            status in (200, 202) and (post.get("id") or post.get("_id")) == post_id
             and post.get("status") == "scheduled"
         )
 
@@ -886,7 +941,7 @@ def build_multiplatform_payload(
     ig_trial_reel: bool | None = None,
     ig_graduation_strategy: str | None = None,
 ) -> tuple[dict[str, Any], list[str]]:
-    """Build a Zernio `POST /posts` payload with rich per-platform `platformSpecificData`."""
+    """Build a Zernio v2 `POST /posts` payload with rich per-platform `platformOptions`."""
     pub = brand_cfg.get("publishing") or {}
     cta = pub.get("funnel_cta") or {}
     website = str(brand_cfg.get("website") or "")
@@ -975,7 +1030,7 @@ def build_multiplatform_payload(
                 tt_cfg.pop("draft", None)
             if synthetic_media is not None:
                 tt_cfg.update(video_made_with_ai=synthetic_media, auto_add_music=False)
-            psd["tiktokSettings"] = tt_cfg
+            psd.update(_tiktok_options_v2(tt_cfg))
             if strip_short_urls or (human_only and not made_with_ai):
                 clean_tt, tt_notes = sanitize_short_form_caption(
                     content, strip_urls=strip_short_urls, strip_ai_footer=(human_only and not made_with_ai)
@@ -992,7 +1047,7 @@ def build_multiplatform_payload(
             if synthetic_media is not None:
                 psd["isAiGenerated"] = synthetic_media
             if thumbnail_url:
-                psd["instagramThumbnail"] = thumbnail_url
+                psd["thumbnailUrl"] = thumbnail_url
             if first_comment:
                 psd["firstComment"] = first_comment[:2200]
             if strip_short_urls or (human_only and not made_with_ai):
@@ -1047,7 +1102,7 @@ def build_multiplatform_payload(
             if topic:
                 if len(topic) > 50 or any(char in topic for char in ".&"):
                     raise ValueError("Invalid Threads topic tag")
-                psd["topic_tag"] = topic
+                psd["topicTag"] = topic
             comment = first_comment or settings.get("firstComment")
             if comment:
                 psd["firstComment"] = comment[:500]
@@ -1058,7 +1113,7 @@ def build_multiplatform_payload(
                 raise ValueError("Threads content exceeds 500 characters")
 
         if psd:
-            entry["platformSpecificData"] = psd
+            entry["platformOptions"] = psd
         platforms_list.append(entry)
 
     payload: dict[str, Any] = {

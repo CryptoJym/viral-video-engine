@@ -174,15 +174,15 @@ def test_dry_post_validation_over_mocked_http(platform, cfg, monkeypatch, tmp_pa
     assert not warnings
     payload = zernio.post_body_for_mode(payload, mode="draft")
     assert client.validate_post(payload) == (200, {"valid": True})
-    assert calls == [("POST", "/api/v1/tools/validate/post", payload)]
-    data = payload["platforms"][0]["platformSpecificData"]
+    assert calls == [("POST", "/v2/posts/validations", payload)]
+    data = payload["platforms"][0]["platformOptions"]
     expected = {
-        "tiktok": ("tiktokSettings", cfg["publishing"]["tiktok_settings"]),
+        "tiktok": ("privacyLevel", cfg["publishing"]["tiktok_settings"]["privacy_level"]),
         "youtube": ("title", "Try one sample"),
         "instagram": ("shareToFeed", True),
         "twitter": ("threadItems", data.get("threadItems")),
         "linkedin": ("documentTitle", "Ops receipt"),
-        "threads": ("topic_tag", "Workflow checks"),
+        "threads": ("topicTag", "Workflow checks"),
     }
     key, value = expected[platform]
     assert data[key] == value
@@ -199,11 +199,11 @@ def test_drafts_schedule_and_validation_failure_no_live_http(cfg, monkeypatch, t
     def open_request(req, *, timeout):
         body = json.loads(req.data)
         calls.append((req.method, urlparse(req.full_url).path, body))
-        if "/validate/" in req.full_url:
+        if "/validations" in req.full_url:
             return FakeResponse({"valid": validate})
         assert body.get("publishNow") is None
         status = "draft" if body.get("isDraft") else "scheduled"
-        return FakeResponse({"post": {"_id": "mock-id", "status": status}}, 200 if req.method == "PUT" else 201)
+        return FakeResponse({"id": "mock-id", "status": status}, 200 if req.method == "PATCH" else 201)
 
     monkeypatch.setattr(zernio.urllib.request, "urlopen", open_request)
     client = zernio.ZernioClient(api_key="fixture", cache_path=tmp_path / "cache.json")
@@ -219,7 +219,7 @@ def test_drafts_schedule_and_validation_failure_no_live_http(cfg, monkeypatch, t
     assert scheduled["ok"] and calls[-1][2]["scheduledFor"] == when and calls[-1][2]["isDraft"] is False
     assert client.schedule_draft("mock-id", scheduled_for=when, timezone="America/Denver",
                                  idempotency_key="mock-id-schedule") == (200, True)
-    assert calls[-1][0:2] == ("PUT", "/api/v1/posts/mock-id")
+    assert calls[-1][0:2] == ("PATCH", "/v2/posts/mock-id")
     validate = False
     before = len(calls)
     assert not client.create_post(payload)["ok"] and len(calls) == before + 1
@@ -278,18 +278,18 @@ def test_manifest_records_real_ids_on_mocked_queue_and_preserves_them(tmp_path, 
         calls.append((req.method, req.full_url))
         body = json.loads(req.data)
         assert not body.get("publishNow")
-        if req.full_url.endswith("/tools/validate/post"):
+        if req.full_url.endswith("/posts/validations"):
             return FakeResponse({"valid": True})
         if req.method == "POST":
             creates += 1
             if creates == 2 and reject_second:
-                return FakeResponse({"error": "fixture refusal"}, status=503)
+                return FakeResponse({"error": {"code": "service_unavailable", "message": "fixture refusal", "retryable": False}}, status=503)
             assert body["isDraft"] is True
-            return FakeResponse({"post": {"_id": f"draft-{creates}", "status": "draft"}}, status=201)
-        assert req.method == "PUT" and body["isDraft"] is False
+            return FakeResponse({"id": f"draft-{creates}", "status": "draft"}, status=201)
+        assert req.method == "PATCH" and body["isDraft"] is False
         deadline = dt.datetime.fromisoformat(brief()["trends"][0]["publish_by_iso"])
         assert NOW < dt.datetime.fromisoformat(body["scheduledFor"]) < deadline
-        return FakeResponse({"post": {"_id": req.full_url.rsplit("/", 1)[-1], "status": "scheduled"}})
+        return FakeResponse({"id": req.full_url.rsplit("/", 1)[-1], "status": "scheduled"})
 
     monkeypatch.setattr(zernio.urllib.request, "urlopen", open_request)
     client = zernio.ZernioClient(api_key="fixture", cache_path=tmp_path / "cache.json")
@@ -311,5 +311,55 @@ def test_manifest_records_real_ids_on_mocked_queue_and_preserves_them(tmp_path, 
     scheduled = json.loads(path.read_text())["posts"]
     assert [post["post_id"] for post in scheduled] == [post["post_id"] for post in drafts]
     assert all(post["status"] == "scheduled" for post in scheduled)
-    assert sum(method == "PUT" for method, _ in calls) == 7
+    assert sum(method == "PATCH" for method, _ in calls) == 7
     assert creates == 8
+
+
+def test_zernio_v2_cursor_pagination_retry_and_idempotency(monkeypatch, tmp_path):
+    """Verify Zernio v2 cursor pagination (no page=), 429 Retry-After retry, and Idempotency-Key on writes."""
+    import urllib.error
+
+    seen_urls = []
+    attempts = {"count": 0}
+
+    def open_request(req, *, timeout):
+        seen_urls.append((req.method, req.full_url, dict(req.header_items())))
+        if "status=scheduled" in req.full_url and "cursor=" not in req.full_url:
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                err_body = io.BytesIO(json.dumps({
+                    "error": {"code": "rate_limited", "message": "slow down", "retryable": True}
+                }).encode())
+                raise urllib.error.HTTPError(req.full_url, 429, "Too Many Requests", {"Retry-After": "0"}, err_body)
+            return FakeResponse({
+                "data": [{"id": "p1", "status": "scheduled"}],
+                "pagination": {"hasMore": True, "nextCursor": "cur-2"},
+            })
+        if "cursor=cur-2" in req.full_url:
+            return FakeResponse({
+                "data": [{"id": "p2", "status": "scheduled"}],
+                "pagination": {"hasMore": False, "nextCursor": None},
+            })
+        if req.full_url.endswith("/posts/validations"):
+            return FakeResponse({"valid": True})
+        if req.full_url.endswith("/posts") and req.method == "POST":
+            return FakeResponse({"id": "p3", "status": "draft"}, status=202)
+        raise AssertionError(f"Unexpected request: {req.method} {req.full_url}")
+
+    monkeypatch.setattr(zernio.urllib.request, "urlopen", open_request)
+    monkeypatch.setattr(zernio.time, "sleep", lambda _s: None)
+    client = zernio.ZernioClient(api_key="fixture", cache_path=tmp_path / "cache.json")
+
+    posts = client.list_scheduled_posts(max_pages=5)
+    assert [p["id"] for p in posts] == ["p1", "p2"]
+    assert all("page=" not in u for _, u, _ in seen_urls)
+    assert any("cursor=cur-2" in u for _, u, _ in seen_urls)
+
+    created = client.create_post(
+        {"content": "v2 test", "platforms": [{"platform": "twitter", "accountId": "acc1"}]},
+        mode="draft",
+    )
+    assert created["ok"] is True and created["post_id"] == "p3" and created["http_status"] == 202
+    post_call = [c for c in seen_urls if c[0] == "POST" and c[1].endswith("/posts")][-1]
+    hdrs_low = {k.lower(): v for k, v in post_call[2].items()}
+    assert hdrs_low.get("idempotency-key")

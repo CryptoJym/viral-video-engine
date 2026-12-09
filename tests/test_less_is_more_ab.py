@@ -66,12 +66,12 @@ def test_sanitize_short_form_caption_and_payload_flags():
         ig_graduation_strategy="SS_PERFORMANCE",
     )
     by_plat = {p["platform"]: p for p in payload["platforms"]}
-    assert by_plat["tiktok"]["platformSpecificData"]["tiktokSettings"]["draft"] is True
-    assert "video_made_with_ai" not in by_plat["tiktok"]["platformSpecificData"]["tiktokSettings"]
+    assert by_plat["tiktok"]["platformOptions"]["draft"] is True
+    assert "videoMadeWithAi" not in by_plat["tiktok"]["platformOptions"]
     assert by_plat["tiktok"]["customContent"] == "Neon is blazing faster than Opus."
 
-    assert by_plat["instagram"]["platformSpecificData"]["trialParams"] == {"graduationStrategy": "SS_PERFORMANCE"}
-    assert "isAiGenerated" not in by_plat["instagram"]["platformSpecificData"]
+    assert by_plat["instagram"]["platformOptions"]["trialParams"] == {"graduationStrategy": "SS_PERFORMANCE"}
+    assert "isAiGenerated" not in by_plat["instagram"]["platformOptions"]
     assert by_plat["instagram"]["customContent"] == "Neon is blazing faster than Opus."
     assert warnings == []
 
@@ -92,7 +92,7 @@ def test_send_to_tiktok_draft_inbox_dry_run_and_live_mock(tmp_path: Path):
     assert dry["ok"] is True
     assert dry["dry_run"] is True
     assert dry["caption"] == "Real founder take"
-    assert dry["payload_preview"]["platforms"][0]["platformSpecificData"]["tiktokSettings"]["draft"] is True
+    assert dry["payload_preview"]["platforms"][0]["platformOptions"]["draft"] is True
 
     with (
         mock.patch.object(zc, "upload_media", return_value={"url": "https://cdn.zernio.com/c.mp4", "sha256": "abc123"}),
@@ -109,7 +109,7 @@ def test_send_to_tiktok_draft_inbox_dry_run_and_live_mock(tmp_path: Path):
     assert live["post_id"] == "draft-post-9"
     assert m_create.call_args.kwargs["mode"] == "now"
     sent_payload = m_create.call_args.args[0]
-    assert sent_payload["platforms"][0]["platformSpecificData"]["tiktokSettings"]["draft"] is True
+    assert sent_payload["platforms"][0]["platformOptions"]["draft"] is True
 
 
 def test_ab_experiment_scoreboard_and_camille_proof_gate(tmp_path: Path):
@@ -228,7 +228,7 @@ def test_publish_clean_direct_tiktok_forces_draft_false_and_strips_bloat(tmp_pat
     assert dry["ok"] is True
     assert dry["delivery"] == "clean_direct_api"
     assert dry["caption"] == "Neon is blazing faster than Opus."
-    assert dry["payload_preview"]["platforms"][0]["platformSpecificData"]["tiktokSettings"]["draft"] is False
+    assert dry["payload_preview"]["platforms"][0]["platformOptions"]["draft"] is False
 
 
 def test_clean_direct_autopost_six_safety_gates(tmp_path: Path):
